@@ -39,10 +39,24 @@ class Aircraft:
     #: 2 PIA, 3 LADD). readsb leaves the field out when it is zero and when it
     #: runs without an aircraft database, so None means "no flags set" at best.
     db_flags: int | None = None
+    #: From readsb's aircraft database, when it has them: the long type name
+    #: ("AIRBUS HELICOPTERS EC-135/635"), the registered owner or operator,
+    #: and the year of manufacture.
+    description: str | None = None
+    owner: str | None = None
+    year: int | None = None
+    #: ADS-B emitter category the aircraft broadcasts, ``A0`` to ``D7``:
+    #: A1 light, A3 large, A5 heavy, A7 rotorcraft, B1 glider and so on.
+    category: str | None = None
 
     @property
     def is_anonymous(self) -> bool:
         return self.hex.startswith("~")
+
+    @property
+    def interesting(self) -> bool:
+        """Flagged as interesting in readsb's aircraft database."""
+        return self.db_flags is not None and bool(self.db_flags & 2)
 
     @property
     def military(self) -> bool:

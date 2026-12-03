@@ -19,6 +19,7 @@ from datetime import datetime, time, tzinfo
 from string import Template
 
 from abovetustin import geomath, units
+from abovetustin.post.names import tidy_description, tidy_owner
 from abovetustin.route import Airport
 from abovetustin.tracker import Sighting
 from abovetustin.units import Magnitude
@@ -29,6 +30,12 @@ VARIABLES = {
     "icao": "the 24-bit address, upper case",
     "registration": "registration, if known",
     "type": "ICAO type designator, if known",
+    "desc": "long type name, tidied: Boeing 737-800, if known",
+    "desc_raw": "long type name as readsb spells it: BOEING 737-800",
+    "owner": "registered owner or operator, tidied: Southwest Airlines, if known",
+    "owner_raw": "owner as readsb spells it: SOUTHWEST AIRLINES CO",
+    "year": "year of manufacture, if known",
+    "category": "what the aircraft says it is: light, large, heavy, helicopter, glider, ...",
     "dist_mi": "closest-approach distance, statute miles",
     "dist_km": "closest-approach distance, kilometres",
     "dist_nm": "closest-approach distance, nautical miles",
@@ -57,6 +64,26 @@ VARIABLES = {
 }
 
 UNKNOWN = "?"
+
+#: ADS-B emitter categories, in words.
+CATEGORIES = {
+    "A1": "light",
+    "A2": "small",
+    "A3": "large",
+    "A4": "large",  # high-vortex large, the 757
+    "A5": "heavy",
+    "A6": "high-performance",
+    "A7": "helicopter",
+    "B1": "glider",
+    "B2": "balloon",  # lighter than air
+    "B3": "parachutist",
+    "B4": "ultralight",
+    "B6": "drone",
+    "B7": "spacecraft",
+    "C1": "emergency vehicle",
+    "C2": "service vehicle",
+    "C3": "obstruction",
+}
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -177,6 +204,12 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "icao": a.hex.upper(),
         "registration": a.registration or UNKNOWN,
         "type": a.aircraft_type or UNKNOWN,
+        "desc": tidy_description(a.description) or UNKNOWN,
+        "desc_raw": a.description or UNKNOWN,
+        "owner": tidy_owner(a.owner) or UNKNOWN,
+        "owner_raw": a.owner or UNKNOWN,
+        "year": UNKNOWN if a.year is None else str(a.year),
+        "category": category_name(a.category),
         "dist_mi": conv(a.distance_m, "m", "mi", ".1f"),
         "dist_km": conv(a.distance_m, "m", "km", ".1f"),
         "dist_nm": conv(a.distance_m, "m", "nmi", ".1f"),
@@ -213,6 +246,11 @@ def skipped_by(sighting: Sighting, config: PostConfig) -> str | None:
         if rule.skip and rule.matches(sighting, local):
             return f"post.rules[{index}]"
     return None
+
+
+def category_name(code: str | None) -> str:
+    """The emitter category in a word, ``?`` for none or the unassigned codes."""
+    return CATEGORIES.get((code or "").upper(), UNKNOWN)
 
 
 def compose(sighting: Sighting, config: PostConfig, max_length: int) -> str:

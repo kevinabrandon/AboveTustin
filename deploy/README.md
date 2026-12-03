@@ -18,8 +18,9 @@ restarts if it fails, and logs to the journal.
 
 ## Aircraft database
 
-readsb only reports registration, type and the flags behind the `military` rule
-condition when it is started with wiedehopf's aircraft database. The readsb
+readsb only reports registration, type, the long type name, owner and year behind
+`${desc}`, `${owner}` and `${year}`, and the flags behind the `military` rule
+condition, when it is started with wiedehopf's aircraft database. The readsb
 installer may already have done this; if `aircraft.json` entries have no `r`,
 `t` or `dbFlags` keys, add it:
 

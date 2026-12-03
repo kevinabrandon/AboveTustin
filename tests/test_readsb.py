@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,11 +40,17 @@ def sample_document():
                 "rssi": -12.5,
                 "seen": 0.1,
                 "messages": 400,
+                "desc": "BOEING 737-800",
+                "ownOp": "SOUTHWEST AIRLINES CO",
+                "year": "2003",
+                "category": "A3",
             },
             {  # on the ground
                 "hex": "d4e5f6",
                 "alt_baro": "ground",
                 "dbFlags": 9,  # military and LADD
+                "year": "",  # readsb's "unknown"
+                "category": "A7",
                 "gs": 12.0,
                 "lat": 33.70,
                 "lon": -117.86,
@@ -117,6 +124,21 @@ class TestParse:
         assert a.vertical_rate_m_per_s == pytest.approx(0.32512)
         assert a.seen_s == 0.0
 
+    def test_database_fields(self):
+        airliner, helicopter, mlat = readsb.parse(sample_document(), RECEIVER).aircraft
+        assert airliner.description == "BOEING 737-800"
+        assert airliner.owner == "SOUTHWEST AIRLINES CO"
+        assert airliner.year == 2003
+        assert airliner.category == "A3"
+        assert (helicopter.description, helicopter.owner, helicopter.year) == (None, None, None)
+        assert helicopter.category == "A7"
+        assert (mlat.description, mlat.year, mlat.category) == (None, None, None)
+        doc = sample_document()
+        doc["aircraft"][0]["year"] = 1979  # a number is fine too
+        doc["aircraft"][0]["desc"] = "  "
+        a = readsb.parse(doc, RECEIVER).aircraft[0]
+        assert (a.year, a.description) == (1979, None)
+
     def test_database_flags(self):
         snap = readsb.parse(sample_document(), RECEIVER)
         civil, military, no_db = snap.aircraft
@@ -124,6 +146,8 @@ class TestParse:
         # receiver without the database look the same here.
         assert (civil.db_flags, civil.military) == (None, False)
         assert (military.db_flags, military.military) == (9, True)
+        assert military.interesting is False
+        assert replace(military, db_flags=2).interesting is True
         assert (no_db.db_flags, no_db.military) == (None, False)
         doc = sample_document()
         doc["aircraft"][0]["dbFlags"] = 0

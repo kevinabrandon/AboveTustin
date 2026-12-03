@@ -94,7 +94,27 @@ def _aircraft(entry: dict[str, Any], receiver: LatLonDeg, observed_at: datetime)
         elevation_deg=elevation_deg,
         observed_at=observed_at,
         db_flags=_integer(entry.get("dbFlags")),
+        description=_text(entry.get("desc")),
+        owner=_text(entry.get("ownOp")),
+        year=_year(entry.get("year")),
+        category=_text(entry.get("category")),
     )
+
+
+def _text(value: Any) -> str | None:
+    """A non-empty string, else None."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _year(value: Any) -> int | None:
+    """readsb writes the year as a string, "" when unknown."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 def _integer(value: Any) -> int | None:
