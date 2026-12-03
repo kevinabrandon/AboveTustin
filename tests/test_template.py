@@ -73,8 +73,24 @@ class TestVariables:
         assert v["owner_raw"] == "REACH AIR MEDICAL SERVICES LLC"
         assert (v["year"], v["category"]) == ("2016", "helicopter")
         bare = template.variables(SIGHTING, PACIFIC)
-        keys = ("desc", "desc_raw", "owner", "owner_raw", "year", "category")
+        keys = ("desc", "desc_raw", "owner", "owner_raw", "year", "category", "airline")
         assert {bare[k] for k in keys} == {"?"}
+
+    def test_operator_prefers_the_airline_to_the_owner(self):
+        leased = replace(CLOSEST, owner="UMB BANK NA TRUSTEE")
+        v = template.variables(replace(SIGHTING, closest=leased), PACIFIC)
+        assert (v["airline"], v["operator"], v["owner"]) == (
+            "?",
+            "UMB Bank NA Trustee",
+            "UMB Bank NA Trustee",
+        )
+        flown = replace(SIGHTING, closest=leased, operator="Southwest Airlines")
+        v = template.variables(flown, PACIFIC)
+        assert (v["airline"], v["operator"], v["owner"]) == (
+            "Southwest Airlines",
+            "Southwest Airlines",
+            "UMB Bank NA Trustee",
+        )
 
     @pytest.mark.parametrize(
         ("code", "name"),

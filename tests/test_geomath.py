@@ -83,3 +83,30 @@ class TestCompassPoint:
 
     def test_unknown_heading(self):
         assert geomath.compass_point(None) == "?"
+
+
+class TestTrackGeometry:
+    # Along the equator a degree of longitude is 111.2 km, and a degree of
+    # latitude is the same, so the answers are known without a calculator.
+    START, END = (0.0, 0.0), (0.0, 10.0)
+
+    def test_point_on_the_line(self):
+        assert geomath.cross_track_m(self.START, self.END, (0.0, 5.0)) == pytest.approx(0.0, abs=1)
+        assert geomath.along_track_m(self.START, self.END, (0.0, 5.0)) == pytest.approx(
+            geomath.distance_m(self.START, (0.0, 5.0))
+        )
+
+    def test_sign_follows_the_side(self):
+        left = geomath.cross_track_m(self.START, self.END, (1.0, 5.0))  # north of an eastbound line
+        right = geomath.cross_track_m(self.START, self.END, (-1.0, 5.0))
+        assert left == pytest.approx(-111_195, rel=1e-3)
+        assert right == pytest.approx(111_195, rel=1e-3)
+
+    def test_behind_the_start_is_negative(self):
+        assert geomath.along_track_m(self.START, self.END, (0.0, -2.0)) == pytest.approx(
+            -222_390, rel=1e-3
+        )
+
+    def test_past_the_end_exceeds_the_leg(self):
+        leg = geomath.distance_m(self.START, self.END)
+        assert geomath.along_track_m(self.START, self.END, (0.0, 12.0)) > leg

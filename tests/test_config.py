@@ -69,6 +69,11 @@ def test_example_file_parses():
     assert cfg.routes is not None
     assert cfg.routes.url.startswith("https://vrs-standing-data.adsb.lol/")
     assert (cfg.routes.timeout_s, cfg.routes.cache_s) == (10.0, 21600.0)
+    assert cfg.routes.max_off_route_m == 150_000.0
+    assert cfg.airlines is not None
+    assert cfg.airlines.url.endswith("airlines/schema-01/airlines.csv")
+    assert cfg.airlines.path == Path("~/.local/share/abovetustin/airlines.csv").expanduser()
+    assert (cfg.airlines.timeout_s, cfg.airlines.refresh_s) == (30.0, 30 * 86400.0)
     landing = cfg.post.rules[2]
     assert landing.altitude_min_m == pytest.approx(304.8)
     assert landing.altitude_max_m == pytest.approx(762.0)
@@ -156,6 +161,14 @@ class TestRoutesSection:
             3600.0,
             10.0,
         )
+
+    def test_airlines_can_be_disabled_and_configured(self):
+        assert config.parse(MINIMAL + "[airlines]\nenabled = false\n").airlines is None
+        cfg = config.parse(MINIMAL + '[airlines]\npath = "/tmp/a.csv"\nrefresh = "1 d"\n')
+        assert cfg.airlines is not None
+        assert (cfg.airlines.path, cfg.airlines.refresh_s) == (Path("/tmp/a.csv"), 86400.0)
+        cfg = config.parse(MINIMAL + '[routes]\nmax_off_route = "100 mi"\n')
+        assert cfg.routes is not None and cfg.routes.max_off_route_m == pytest.approx(160_934.4)
 
     def test_rule_airports_are_upper_cased(self):
         cfg = config.parse(

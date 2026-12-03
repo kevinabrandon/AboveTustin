@@ -85,6 +85,19 @@ url = "https://vrs-standing-data.adsb.lol/routes/{prefix}/{callsign}.json"
 timeout = "10 s"
 # How long an answer is remembered, so a callsign that passes twice costs one request.
 cache = "6 h"
+# Callsigns get reused, so a route only counts if the aircraft was within this
+# distance (or 15 % of the leg, for long legs) of one of its legs.
+max_off_route = "150 km"
+
+[airlines]
+# Airline names by callsign designator (SWA = Southwest Airlines), from the same
+# standing data. Fills ${airline}, and ${operator} prefers it to the registered
+# owner, which for airliners is often a leasing bank. Downloaded once and
+# refreshed when older than refresh.
+enabled = true
+url = "https://raw.githubusercontent.com/vradarserver/standing-data/main/airlines/schema-01/airlines.csv"
+path = "~/.local/share/abovetustin/airlines.csv"
+refresh = "30 d"
 
 [post]
 # The text of a post. Placeholders are ${name}; the full list is in
@@ -93,8 +106,9 @@ cache = "6 h"
 # say what the aircraft is ("Airbus Helicopters EC-135/635", "Reach Air Medical
 # Services"; ${desc_raw} and ${owner_raw} keep the registry's capitals), and
 # ${category} is what it broadcasts about itself (light, large, heavy,
-# helicopter, ...):
-#   "${desc} ${registration} (${owner}, ${year}) ${dist_mi} mi away @ ${alt_ft} ft, heading ${heading} ${time}"
+# helicopter, ...). ${operator} is the airline when the callsign names one
+# ([airlines] below), else the owner:
+#   "${desc} ${registration} (${operator}, ${year}) ${dist_mi} mi away @ ${alt_ft} ft, heading ${heading} ${time}"
 template = "#${flight} : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
 # Appended to every post, after any rule tags, while there is room.
 hashtags = ["#ADSB", "#readsb"]

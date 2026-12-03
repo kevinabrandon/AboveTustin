@@ -62,6 +62,8 @@ class Sighting:
     samples: int
     #: Filled in after the pass, when the callsign's route is known.
     route: Route | None = None
+    #: The airline flying the callsign, when the designator is known.
+    operator: str | None = None
 
 
 @dataclass(slots=True)

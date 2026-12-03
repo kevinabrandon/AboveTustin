@@ -130,12 +130,21 @@ class TestImages:
         assert rec["route"]["airports"][1]["iata"] == "SNA"
         assert jsonl.from_record(rec) == ROUTED
 
+    def test_operator_round_trips_and_defaults(self):
+        flown = replace(SIGHTING, operator="SkyWest Airlines")
+        rec = json.loads(json.dumps(jsonl.record(flown)))
+        assert rec["operator"] == "SkyWest Airlines"
+        assert jsonl.from_record(rec) == flown
+        del rec["operator"]
+        assert jsonl.from_record(rec).operator is None
+
     def test_schema_1_record_reads_back_without_a_route(self):
         rec = jsonl.record(SIGHTING)
         del rec["route"]
         rec["schema"] = 1
         for later in ("db_flags", "description", "owner", "year", "category"):
             del rec["closest"][later]
+        del rec["operator"]
         assert jsonl.from_record(rec) == SIGHTING
 
     def test_read_yields_sightings_with_image_names(self, tmp_path):

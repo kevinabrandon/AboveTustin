@@ -21,6 +21,9 @@ from abovetustin.geomath import LatLonDeg
 from abovetustin.post.bluesky import BlueskyConfig
 from abovetustin.post.template import PostConfig, Rule, TemplateError, validate_template
 from abovetustin.render.tar1090 import CENTER_MODES, RenderConfig
+from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
+from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
+from abovetustin.source.airlines import AirlineConfig
 from abovetustin.source.routes import DEFAULT_URL as DEFAULT_ROUTES_URL
 from abovetustin.source.routes import RouteConfig
 from abovetustin.tracker import TrackerConfig
@@ -83,6 +86,8 @@ class Config:
     image_dir: Path
     #: None when route lookup is disabled.
     routes: RouteConfig | None
+    #: None when the airline list is disabled.
+    airlines: AirlineConfig | None
     post: PostConfig
     #: None when no Bluesky account is configured; the bot then only logs.
     bluesky: BlueskyConfig | None
@@ -109,6 +114,7 @@ def parse(text: str) -> Config:
     log = _Section(data, "log", required=False)
     render = _Section(data, "render", required=False)
     routes = _Section(data, "routes", required=False)
+    airlines = _Section(data, "airlines", required=False)
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
 
@@ -154,8 +160,19 @@ def parse(text: str) -> Config:
                 url=routes.string("url", DEFAULT_ROUTES_URL),
                 timeout_s=routes.quantity("timeout", "s", "10 s"),
                 cache_s=routes.quantity("cache", "s", "6 h"),
+                max_off_route_m=routes.quantity("max_off_route", "m", "150 km"),
             )
             if routes.boolean("enabled", True)
+            else None
+        ),
+        airlines=(
+            AirlineConfig(
+                url=airlines.string("url", DEFAULT_AIRLINES_URL),
+                path=Path(airlines.string("path", str(DEFAULT_AIRLINES_PATH))).expanduser(),
+                timeout_s=airlines.quantity("timeout", "s", "30 s"),
+                refresh_s=airlines.quantity("refresh", "s", "30 d"),
+            )
+            if airlines.boolean("enabled", True)
             else None
         ),
         post=PostConfig(

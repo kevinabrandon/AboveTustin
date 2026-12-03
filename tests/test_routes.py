@@ -8,6 +8,24 @@ from abovetustin.route import Airport, Route
 from abovetustin.source import routes
 from abovetustin.source.routes import RouteConfig, RouteLookup
 
+
+def airport(icao: str, lat_deg: float, lon_deg: float) -> Airport:
+    return Airport(icao, icao[1:], icao, "", lat_deg, lon_deg)
+
+
+# Southern California's airports, and a receiver in Tustin.
+TUSTIN = (33.7458, -117.8261)
+AP_LAX = airport("KLAX", 33.9425, -118.408)
+AP_SNA = airport("KSNA", 33.6757, -117.868)
+AP_SFO = airport("KSFO", 37.6189, -122.375)
+AP_SMF = airport("KSMF", 38.6954, -121.591)
+AP_SAN = airport("KSAN", 32.7336, -117.19)
+AP_PHX = airport("KPHX", 33.4343, -112.012)
+AP_LAS = airport("KLAS", 36.08, -115.152)
+AP_SEA = airport("KSEA", 47.449, -122.309)
+AP_ATL = airport("KATL", 33.6367, -84.4281)
+AP_ORD = airport("KORD", 41.9786, -87.9048)
+
 SMF = {
     "name": "Sacramento International Airport",
     "icao": "KSMF",
@@ -138,6 +156,59 @@ class TestLookup:
             assert lookup.lookup("SWA503") is None
         assert len(fetch.calls) == 2
         assert "route lookup for SWA503 failed: boom" in caplog.text
+
+
+class TestPlausibility:
+    def off_km(self, *airports):
+        return Route("X", airports).off_route_m(TUSTIN, 150_000.0) / 1000
+
+    def test_on_the_leg(self):
+        assert self.off_km(AP_SMF, AP_SNA) < 10  # inbound over Tustin, just short of SNA
+        assert self.off_km(AP_SAN, AP_SFO) < 30  # overflying
+
+    def test_near_an_end_counts_as_on_the_leg(self):
+        assert self.off_km(AP_SNA, AP_SFO) < 10  # Tustin is 9 km from SNA, slightly behind it
+        assert self.off_km(AP_SNA, AP_SNA) < 10  # a local flight is a point
+
+    def test_far_off_the_line(self):
+        assert 200 < self.off_km(AP_PHX, AP_SFO) < 250  # flies up the Central Valley
+        assert 300 < self.off_km(AP_LAS, AP_SFO) < 350
+        assert self.off_km(AP_ATL, AP_ORD) > 2000
+
+    def test_past_the_end_is_measured_as_overshoot(self):
+        # Along the equator: a leg from 0° to 10° east, an aircraft at 12° east.
+        route = Route("X", (airport("AAAA", 0.0, 0.0), airport("BBBB", 0.0, 10.0)))
+        assert route.off_route_m((0.0, 12.0), 300_000.0) < 1  # within the slack
+        assert route.off_route_m((0.0, 12.0), 0.0) == pytest.approx(222_390, rel=1e-3)
+        assert route.off_route_m((0.0, -2.0), 0.0) == pytest.approx(222_390, rel=1e-3)
+
+    def test_multi_leg_takes_the_nearest(self):
+        assert self.off_km(AP_ATL, AP_ORD, AP_SNA) < 10
+
+    def test_lookup_rejects_an_implausible_route(self, caplog):
+        doc = {
+            "callsign": "UAL1577",
+            "_airports": [
+                {"icao": a.icao, "iata": a.iata, "name": a.name, "lat": a.lat_deg, "lon": a.lon_deg}
+                for a in (AP_ATL, AP_ORD)
+            ],
+        }
+        url = "https://vrs-standing-data.adsb.lol/routes/UA/UAL1577.json"
+        lookup = RouteLookup(RouteConfig(), FakeFetch({url: doc}))
+        with caplog.at_level("INFO"):
+            assert lookup.lookup("UAL1577", TUSTIN) is None
+        assert "not this aircraft's route" in caplog.text
+        assert lookup.lookup("UAL1577") is not None  # no position, no check
+        assert lookup.lookup("UAL1577", (41.0, -87.0)) is not None  # over Illinois
+
+    def test_limit_grows_with_the_leg(self):
+        lookup = RouteLookup(RouteConfig(max_off_route_m=150_000.0), FakeFetch({}))
+        assert lookup.limit_m(Route("X", (AP_SNA, AP_SFO))) == 150_000.0
+        assert lookup.limit_m(Route("X", (AP_ATL, AP_ORD))) == 150_000.0
+        assert lookup.limit_m(Route("X", (AP_LAX, AP_SEA))) == pytest.approx(
+            0.15 * 1_537_000, rel=0.02
+        )
+        assert lookup.limit_m(Route("X", (AP_SNA, AP_SNA))) == 150_000.0
 
 
 class TestFetchJson:

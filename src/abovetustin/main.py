@@ -19,6 +19,7 @@ from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
+from abovetustin.source.airlines import AirlineDirectory
 from abovetustin.source.routes import RouteLookup
 from abovetustin.tracker import Sighting, Tracker
 
@@ -159,7 +160,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     def fetch() -> readsb.Snapshot:
         return readsb.fetch(cfg.source.url, cfg.receiver, cfg.source.timeout_s)
 
-    enrich = None if cfg.routes is None else _with_route(RouteLookup(cfg.routes))
+    enrich = _enrich(
+        None if cfg.routes is None else RouteLookup(cfg.routes),
+        None if cfg.airlines is None else AirlineDirectory.load(cfg.airlines),
+    )
 
     def skip(sighting: Sighting) -> str | None:
         return skipped_by(sighting, cfg.post)
@@ -214,6 +218,12 @@ def _check(cfg: config_module.Config) -> int:
         except Exception as exc:
             log.error("bluesky: login as %s failed: %s", cfg.bluesky.handle, exc)
             return 1
+    if cfg.airlines is not None:
+        airlines = AirlineDirectory.load(cfg.airlines)
+        if not airlines:
+            log.error("airlines: no list at %s and the download failed", cfg.airlines.path)
+            return 1
+        log.info("airlines: %d known, from %s", len(airlines), cfg.airlines.path)
     log.info(
         "config ok: alarm zone %.1f km / %.0f°, %d post rules, rendering %s, route lookup %s",
         cfg.tracker.distance_alarm_m / 1000,
@@ -240,14 +250,21 @@ def _compose(cfg: config_module.Config, last: int) -> int:
     return 0
 
 
-def _with_route(lookup: RouteLookup) -> Enrich:
-    """Attach the callsign's route to a sighting, when it has one."""
+def _enrich(routes: RouteLookup | None, airlines: AirlineDirectory | None) -> Enrich:
+    """Attach what the callsign tells us: its route, checked against where
+    the aircraft actually was, and the airline flying it."""
 
     def enrich(sighting: Sighting) -> Sighting:
         closest = sighting.closest
         if closest.is_anonymous:
             return sighting
-        return replace(sighting, route=lookup.lookup(closest.flight))
+        route = (
+            None
+            if routes is None
+            else routes.lookup(closest.flight, (closest.lat_deg, closest.lon_deg))
+        )
+        operator = None if airlines is None else airlines.name(closest.flight)
+        return replace(sighting, route=route, operator=operator)
 
     return enrich
 
