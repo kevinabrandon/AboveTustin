@@ -17,6 +17,7 @@ from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
 from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
+from abovetustin.render import MapImage
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
 from abovetustin.source.airlines import AirlineDirectory
@@ -28,7 +29,7 @@ log = logging.getLogger("abovetustin")
 #: Anything that accepts a completed post: the JSONL log, the image directory, a social poster.
 Sink = Callable[[Post], None]
 #: Produces the map image for a sighting, or None if it cannot.
-Render = Callable[[Sighting], bytes | None]
+Render = Callable[[Sighting], MapImage | None]
 #: Adds what the receiver could not know, such as the route, to a completed sighting.
 Enrich = Callable[[Sighting], Sighting]
 #: Why a sighting should be logged but not posted, or None to post it.
@@ -269,7 +270,7 @@ def _enrich(routes: RouteLookup | None, airlines: AirlineDirectory | None) -> En
     return enrich
 
 
-def _render_or_none(renderer: Tar1090Renderer, sighting: Sighting) -> bytes | None:
+def _render_or_none(renderer: Tar1090Renderer, sighting: Sighting) -> MapImage | None:
     closest = sighting.closest
     try:
         return renderer.render(closest.hex, (closest.lat_deg, closest.lon_deg))

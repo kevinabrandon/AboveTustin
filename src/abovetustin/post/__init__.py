@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from abovetustin.render import MapImage
 from abovetustin.tracker import Sighting
 
 
@@ -12,7 +13,7 @@ class Post:
     """A completed sighting and its map image, if one was rendered."""
 
     sighting: Sighting
-    image_png: bytes | None = None
+    image: MapImage | None = None
     #: Set when a skip rule matched: the sighting is logged but not posted.
     skipped_by: str | None = None
 
@@ -20,4 +21,5 @@ class Post:
     def image_name(self) -> str:
         """File name for the image, the same wherever it is written or referenced."""
         closest = self.sighting.closest
-        return f"{closest.observed_at:%Y%m%dT%H%M%SZ}_{closest.hex.lstrip('~')}.png"
+        extension = "png" if self.image is None else self.image.extension
+        return f"{closest.observed_at:%Y%m%dT%H%M%SZ}_{closest.hex.lstrip('~')}.{extension}"

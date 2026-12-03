@@ -6,11 +6,13 @@ import pytest
 from abovetustin import main
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post
+from abovetustin.render import MapImage
 from abovetustin.source.readsb import Snapshot
 from abovetustin.tracker import Tracker, TrackerConfig
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG = TrackerConfig(distance_alarm_m=1609.344, elevation_alarm_deg=50.0, wait_updates=2)
+IMAGE = MapImage(b"\x89PNG", "image/png", 1280, 720)
 
 
 def aircraft(distance_m: float, poll: int) -> Aircraft:
@@ -72,7 +74,7 @@ def test_one_pass_reaches_every_sink():
     assert count == 1
     assert [p.sighting.closest.distance_m for p in seen_a] == [300.0]
     assert seen_b == seen_a
-    assert all(isinstance(p, Post) and p.image_png is None for p in seen_a)
+    assert all(isinstance(p, Post) and p.image is None for p in seen_a)
     assert sleeps == [0.5] * 5
 
 
@@ -87,7 +89,7 @@ def test_enrich_runs_before_render_and_sinks(caplog):
 
     def render(sighting):
         rendered.append(sighting.route)
-        return b"png"
+        return IMAGE
 
     with caplog.at_level(logging.INFO, logger="abovetustin"):
         main.poll_loop(
@@ -115,13 +117,13 @@ def test_skipped_sighting_is_not_rendered_but_reaches_the_sinks(caplog):
             [seen.append],
             interval_s=0,
             skip=lambda s: "post.rules[1]" if s.closest.distance_m < 1000.0 else None,
-            render=lambda s: rendered.append(s) or b"png",
+            render=lambda s: rendered.append(s) or IMAGE,
             sleep=lambda _: None,
             max_polls=3,
         )
     assert count == 1
     assert rendered == []
-    assert seen[0].skipped_by == "post.rules[1]" and seen[0].image_png is None
+    assert seen[0].skipped_by == "post.rules[1]" and seen[0].image is None
     assert "sighting TEST001: 0.5 mi away" in caplog.text
     assert "not posted: matches post.rules[1]" in caplog.text
 
@@ -158,12 +160,12 @@ def test_render_result_travels_with_the_post():
         Tracker(CONFIG),
         [seen.append],
         0,
-        render=lambda s: b"PNG" + s.closest.hex.encode(),
+        render=lambda s: MapImage(b"\xff\xd8" + s.closest.hex.encode(), "image/jpeg", 4, 3),
         sleep=lambda s: None,
         max_polls=3,
     )
-    assert seen[0].image_png == b"PNGa1b2c3"
-    assert seen[0].image_name == "20260101T000000Z_a1b2c3.png"
+    assert seen[0].image.data == b"\xff\xd8a1b2c3"
+    assert seen[0].image_name == "20260101T000000Z_a1b2c3.jpg"
 
 
 def test_when_idle_runs_only_with_nothing_tracked():
@@ -271,7 +273,7 @@ class TestCli:
 
         log_path = tmp_path / "s.jsonl"
         sighting = Sighting(aircraft(800.0, 0), T0, T0, 3)
-        JsonlLog(log_path).post(Post(sighting, b"png"))
+        JsonlLog(log_path).post(Post(sighting, IMAGE))
         cfg = tmp_path / "c.toml"
         cfg.write_text(
             self.MINIMAL

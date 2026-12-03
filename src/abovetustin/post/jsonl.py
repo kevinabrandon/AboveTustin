@@ -73,7 +73,7 @@ class JsonlLog:
         self.path = path
 
     def post(self, post: Post) -> None:
-        image_name = post.image_name if post.image_png is not None else None
+        image_name = post.image_name if post.image is not None else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a") as f:
             f.write(json.dumps(record(post.sighting, image_name), separators=(",", ":")) + "\n")
