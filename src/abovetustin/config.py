@@ -13,6 +13,7 @@ import tomllib
 from dataclasses import dataclass
 from datetime import time
 from pathlib import Path
+from string import Template
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -20,12 +21,14 @@ from abovetustin import units
 from abovetustin.geomath import LatLonDeg
 from abovetustin.post.bluesky import BlueskyConfig
 from abovetustin.post.template import (
+    VARIABLES,
     PostConfig,
     Rule,
     TemplateError,
     category_code,
     validate_template,
 )
+from abovetustin.post.webhook import METHODS, URL_ONLY_VARIABLES, WebhookConfig
 from abovetustin.render.tar1090 import CENTER_MODES, PHOTO_SOURCES, RenderConfig
 from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
@@ -113,6 +116,8 @@ class Config:
     #: None when the airline list is disabled.
     airlines: AirlineConfig | None
     post: PostConfig
+    #: Fired for each posted sighting they want; see ``post.webhook``.
+    webhooks: tuple[WebhookConfig, ...]
     #: None when no Bluesky account is configured; the bot then only logs.
     bluesky: BlueskyConfig | None
 
@@ -150,6 +155,9 @@ def parse(text: str) -> Config:
             '[render] photo_source = "planespotters" needs operator_contact: planespotters.net '
             "requires a URL or email for whoever runs the bot in the User-Agent of every lookup"
         )
+
+    rules = tuple(_rule(post, i, raw) for i, raw in enumerate(post.tables("rules")))
+    webhooks = tuple(_webhook(post, i, raw, rules) for i, raw in enumerate(post.tables("webhooks")))
 
     return Config(
         receiver=(receiver.number("latitude_deg"), receiver.number("longitude_deg")),
@@ -216,9 +224,10 @@ def parse(text: str) -> Config:
         post=PostConfig(
             template=post.template("template", DEFAULT_TEMPLATE),
             hashtags=tuple(post.strings("hashtags", [])),
-            rules=tuple(_rule(post, i, raw) for i, raw in enumerate(post.tables("rules"))),
+            rules=rules,
             tz=post.timezone("timezone"),
         ),
+        webhooks=webhooks,
         bluesky=(
             BlueskyConfig(
                 handle=bluesky.string("handle"),
@@ -300,6 +309,50 @@ def _rule(post: _Section, index: int, raw: Any) -> Rule:
             raise ConfigError(f"[{section.name}] weekdays: unknown day(s) {', '.join(bad)}")
         fields["weekdays"] = frozenset(days)
     return Rule(**fields)
+
+
+_WEBHOOK_KEYS = {"name", "url", "template", "only_tagged", "hours", "method", "timeout"}
+
+
+def _webhook(post: _Section, index: int, raw: Any, rules: tuple[Rule, ...]) -> WebhookConfig:
+    section = _Section({"webhook": raw}, "webhook")
+    section.name = f"post.webhooks[{index}]"
+    unknown = sorted(set(section.table) - _WEBHOOK_KEYS)
+    if unknown:
+        raise ConfigError(f"[{section.name}] unknown key(s): {', '.join(unknown)}")
+    url = section.string("url")
+    try:
+        names = {m.group("named") or m.group("braced") for m in Template.pattern.finditer(url)}
+        names.discard(None)
+        bad = sorted(n for n in names if n not in VARIABLES and n not in URL_ONLY_VARIABLES)
+        if bad:
+            raise ConfigError(f"[{section.name}] url: unknown variable(s): {', '.join(bad)}")
+        Template(url).substitute(dict.fromkeys(names, ""))
+    except ValueError as exc:
+        raise ConfigError(f"[{section.name}] url: malformed template: {exc}") from None
+    fields: dict[str, Any] = {
+        "name": section.string("name", f"webhook {index + 1}"),
+        "url": url,
+        "method": section.choice("method", METHODS, "POST"),
+        "timeout_s": section.quantity("timeout", "s", "30 s"),
+    }
+    if "template" in section.table:
+        fields["template"] = section.template("template")
+    if "only_tagged" in section.table:
+        tags = section.strings("only_tagged")
+        known = {rule.tag for rule in rules if rule.tag}
+        if not tags:
+            raise ConfigError(f"[{section.name}] only_tagged must list at least one tag")
+        bad = [t for t in tags if not t.startswith("#") or t not in known]
+        if bad:
+            raise ConfigError(
+                f"[{section.name}] only_tagged: {', '.join(bad)} is not the tag of any "
+                "[[post.rules]] entry"
+            )
+        fields["only_tagged"] = frozenset(tags)
+    if "hours" in section.table:
+        fields["hours"] = section.hours("hours")
+    return WebhookConfig(**fields)
 
 
 class _Section:

@@ -240,6 +240,22 @@ template = "#${flight} ${type} (${operator}) : ${dist_mi} mi away @ ${alt_ft} ft
 year_known = false
 template = "#${flight} ${route}, ${desc} (${operator}) : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
 
+# Webhooks: send each posted sighting to anything that takes an HTTP request,
+# such as a display or a home-automation hub. The url is a template: ${text} is
+# the webhook's own template rendered and URL-encoded, and any post variable may
+# appear too, encoded the same way. only_tagged limits it to sightings that
+# matched rules with those tags (a wall display does not want every airliner);
+# hours is a local-time window like a rule's. The request is sent in the
+# background and may last as long as the receiver takes to answer. Zero or more.
+# [[post.webhooks]]
+# name = "display"
+# url = "http://display.example/show?text=${text}&color=00ff28"
+# template = "${flight} ${type} ${alt_ft}ft ${heading}"
+# only_tagged = ["#2CloseForComfort", "#ProbablyLanding"]
+# hours = "08:00-22:00"
+# method = "POST"
+# timeout = "30 s"
+
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.
 # Without this section the bot only logs and renders.
