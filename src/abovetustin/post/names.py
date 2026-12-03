@@ -73,6 +73,8 @@ ACRONYMS = frozenset(
         "FBO",
         "MRO",
         "NA",  # national association, in bank names
+        "UMB",  # a trustee bank that holds title to many aircraft
+        "UAS",
     }
 )
 
@@ -90,8 +92,8 @@ def tidy_owner(raw: str | None) -> str | None:
     if raw is None:
         return None
     words = raw.split()
-    while len(words) > 1 and words[-1].upper() in CORPORATE_SUFFIXES:
-        words.pop()
+    # The suffix is usually last, but "X INC TRUSTEE" puts the trust after it.
+    words = words[:1] + [w for w in words[1:] if w.upper() not in CORPORATE_SUFFIXES]
     return _recase(words) or None
 
 
@@ -105,6 +107,8 @@ def tidy_description(raw: str | None) -> str | None:
     for word in raw.split():
         if word.isupper() and word.isalpha() and len(word) >= 4 and word not in ACRONYMS:
             out.append(word.capitalize())
+        elif word == "DE":  # de Havilland, the one short manufacturer word
+            out.append("De")
         else:
             out.append(word)
     return " ".join(out) or None
@@ -114,14 +118,13 @@ def _recase(words: list[str]) -> str:
     out = []
     for i, word in enumerate(words):
         core = word.strip(".,()")
-        if not word.isupper() or not core.isalpha():
-            out.append(word)  # mixed case, digits, punctuation: as written
+        letters = core.replace("'", "").replace("-", "")
+        if not word.isupper() or not letters.isalpha():
+            out.append(word)  # mixed case, digits: as written
         elif i > 0 and core in CONNECTIVES:
             out.append(word.lower())
-        elif (
-            core in ACRONYMS or _ROMAN.match(core) or (len(core) <= 3 and not _VOWELS.search(core))
-        ):
-            out.append(word)
+        elif core in ACRONYMS or _ROMAN.match(core) or not _VOWELS.search(core):
+            out.append(word)  # JSX, DHL, TVPX: no vowels, so not a word
         else:
             out.append(_capitalize(word))
     return " ".join(out)
