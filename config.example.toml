@@ -111,8 +111,9 @@ tag = "#2CloseForComfort"
 altitude_max = "1000 ft"
 
 [[post.rules]]
-# v1 tuned this for the approach into John Wayne Airport. Set the heading band
-# for your own airport, or drop the rule.
+# v1 tuned this for the approach into Orange County Airport (SNA; John Wayne
+# Airport until December 2026). Set the heading band for your own airport, or
+# drop the rule.
 tag = "#ProbablyLanding"
 altitude_min = "1000 ft"
 altitude_max = "2500 ft"
@@ -148,7 +149,7 @@ anonymous = true
 template = "Unidentified aircraft ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
 
 [[post.rules]]
-# Flights ending, or starting, at the airport down the road. John Wayne, for Tustin.
+# Flights ending, or starting, at the airport down the road: SNA, for Tustin.
 tag = "#WelcomeHome"
 destination = ["SNA"]
 
