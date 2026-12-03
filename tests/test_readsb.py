@@ -39,7 +39,6 @@ def sample_document():
                 "rssi": -12.5,
                 "seen": 0.1,
                 "messages": 400,
-                "dbFlags": 0,
             },
             {  # on the ground
                 "hex": "d4e5f6",
@@ -121,10 +120,14 @@ class TestParse:
     def test_database_flags(self):
         snap = readsb.parse(sample_document(), RECEIVER)
         civil, military, no_db = snap.aircraft
-        assert (civil.db_flags, civil.military) == (0, False)
+        # readsb omits dbFlags when zero, so a civil aircraft and one from a
+        # receiver without the database look the same here.
+        assert (civil.db_flags, civil.military) == (None, False)
         assert (military.db_flags, military.military) == (9, True)
         assert (no_db.db_flags, no_db.military) == (None, False)
         doc = sample_document()
+        doc["aircraft"][0]["dbFlags"] = 0
+        assert readsb.parse(doc, RECEIVER).aircraft[0].military is False
         doc["aircraft"][0]["dbFlags"] = "1"  # not a number: ignored
         assert readsb.parse(doc, RECEIVER).aircraft[0].db_flags is None
 

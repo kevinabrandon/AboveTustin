@@ -193,12 +193,18 @@ def _check(cfg: config_module.Config) -> int:
         log.error("receiver: cannot read %s: %s", cfg.source.url, exc)
         return 1
     log.info("receiver: %d aircraft with positions at %s", len(snapshot.aircraft), cfg.source.url)
-    if any(r.military is not None for r in cfg.post.rules) and not any(
-        a.db_flags is not None for a in snapshot.aircraft
+    # readsb omits dbFlags when zero, so its presence proves nothing; the
+    # registration and type fields come from the same database and are common.
+    has_database = any(a.registration or a.aircraft_type for a in snapshot.aircraft)
+    if (
+        snapshot.aircraft
+        and not has_database
+        and any(r.military is not None for r in cfg.post.rules)
     ):
         log.warning(
-            "receiver: no aircraft carries dbFlags, so rules on military cannot match; "
-            "start readsb with --db-file (see deploy/README.md)"
+            "receiver: aircraft.json carries no registrations or types, so readsb has no "
+            "aircraft database and rules on military cannot match; start it with --db-file "
+            "(see deploy/README.md)"
         )
     if cfg.bluesky is None:
         log.info("bluesky: not configured; run would need --dry-run")

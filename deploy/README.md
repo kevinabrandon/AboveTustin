@@ -31,8 +31,10 @@ sudo wget -O /usr/local/share/tar1090/aircraft.csv.gz \
 sudo systemctl restart readsb
 ```
 
-The file is a snapshot; re-run the download now and then. `abovetustin check`
-warns when the rules mention `military` and the receiver sends no flags.
+The file is a snapshot; re-run the download now and then. readsb only writes
+`dbFlags` when it is non-zero, so most aircraft never show it; `r` and `t` on
+nearly every aircraft is the sign the database is on. `abovetustin check` warns
+when the rules mention `military` and the receiver sends no database fields.
 
 ## Install
 
