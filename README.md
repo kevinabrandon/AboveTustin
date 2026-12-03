@@ -8,8 +8,8 @@ as [@AboveTustin](https://twitter.com/abovetustin), and ran for several years an
 tens of thousands of posts before the services it depended on were retired one by
 one. The name stays; the project is being rebuilt from the ground up.
 
-> **Status, November 2026: rebuild in progress.** v2 does not run end to end yet;
-> see the roadmap below. The last working v1 code is preserved at tag
+> **Status, December 2026: v2 is running and posting.** The roadmap below has
+> what is left. The last working v1 code is preserved at tag
 > [`v1.0.0`](https://github.com/kevinabrandon/AboveTustin/tree/v1.0.0).
 
 ## How it works
@@ -45,7 +45,7 @@ A v1 post looked like this:
 | Receiver | dump1090-mutability on a Raspberry Pi 2 | [readsb](https://github.com/wiedehopf/readsb) + [tar1090](https://github.com/wiedehopf/tar1090) |
 | Map image | PhantomJS driving the dump1090 web map | Playwright driving tar1090 in headless Chrome |
 | Posts to | Twitter (v1.1 API) | Bluesky first, then X |
-| Route lookup | FlightAware FlightXML3 | a free ADS-B database, later |
+| Route lookup | FlightAware FlightXML3 | [Virtual Radar Server's standing data](https://github.com/vradarserver/standing-data), via adsb.lol |
 | Config | `config.ini` next to the code, secrets inside | TOML, with the receiver position and credentials outside the repo |
 | Units | miles and feet throughout | SI internally, converted at the edges by [pint](https://pint.readthedocs.io/) |
 | Code | a handful of Python 3.4 scripts | a Python 3.12 package with tests and CI |
@@ -61,7 +61,7 @@ A v1 post looked like this:
 - [x] Map image of the track
 - [x] Bluesky posts
 - [x] Runs as a service and survives a reboot
-- [ ] Route lookup: where it came from, where it is going
+- [x] Route lookup: where it came from, where it is going
 - [ ] X posts
 
 ## Running it
