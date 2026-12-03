@@ -21,6 +21,8 @@ from abovetustin.geomath import LatLonDeg
 from abovetustin.post.bluesky import BlueskyConfig
 from abovetustin.post.template import PostConfig, Rule, TemplateError, validate_template
 from abovetustin.render.tar1090 import CENTER_MODES, RenderConfig
+from abovetustin.source.routes import DEFAULT_URL as DEFAULT_ROUTES_URL
+from abovetustin.source.routes import RouteConfig
 from abovetustin.tracker import TrackerConfig
 
 DEFAULT_PATH = Path("~/.config/abovetustin/config.toml")
@@ -77,6 +79,8 @@ class Config:
     render: RenderConfig | None
     #: Where rendered images are kept.
     image_dir: Path
+    #: None when route lookup is disabled.
+    routes: RouteConfig | None
     post: PostConfig
     #: None when no Bluesky account is configured; the bot then only logs.
     bluesky: BlueskyConfig | None
@@ -102,6 +106,7 @@ def parse(text: str) -> Config:
     tracker = _Section(data, "tracker")
     log = _Section(data, "log", required=False)
     render = _Section(data, "render", required=False)
+    routes = _Section(data, "routes", required=False)
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
 
@@ -142,6 +147,15 @@ def parse(text: str) -> Config:
             else None
         ),
         image_dir=Path(render.string("image_dir", str(DEFAULT_IMAGE_DIR))).expanduser(),
+        routes=(
+            RouteConfig(
+                url=routes.string("url", DEFAULT_ROUTES_URL),
+                timeout_s=routes.quantity("timeout", "s", "10 s"),
+                cache_s=routes.quantity("cache", "s", "6 h"),
+            )
+            if routes.boolean("enabled", True)
+            else None
+        ),
         post=PostConfig(
             template=post.template("template", DEFAULT_TEMPLATE),
             hashtags=tuple(post.strings("hashtags", [])),

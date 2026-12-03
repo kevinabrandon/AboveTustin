@@ -18,11 +18,13 @@ def summary(sighting: Sighting, tz: tzinfo | None = None) -> str:
 
         TEST001: 0.2 mi away at 1,600 ft, 59.7° above the horizon, heading SW at 132 mph, 20:02:31
 
-    ``tz`` selects the clock the time is shown in; ``None`` means local time.
+    With a route the label becomes ``TEST001 (SMF-SNA)``. ``tz`` selects the
+    clock the time is shown in; ``None`` means local time.
     """
     a = sighting.closest
     q = units.Quantity
-    where = f"{a.ident}: {q(a.distance_m, 'm').to('mi').magnitude:.1f} mi away"
+    label = a.ident if sighting.route is None else f"{a.ident} ({sighting.route.codes})"
+    where = f"{label}: {q(a.distance_m, 'm').to('mi').magnitude:.1f} mi away"
     if a.on_ground:
         where += ", on the ground"
     elif a.altitude_m is not None:
