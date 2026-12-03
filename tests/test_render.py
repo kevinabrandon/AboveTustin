@@ -125,6 +125,13 @@ class FakePage:
     def wait_for_timeout(self, ms):
         pass
 
+    def wait_for_function(self, script, timeout=None, polling=None):
+        self.calls.append(("wait_for_function", (script, timeout)))
+        if getattr(self, "photo_never_loads", False):
+            from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+            raise PlaywrightTimeout("photo")
+
     def screenshot(self, type="png", quality=None):
         self.screenshots = getattr(self, "screenshots", []) + [(type, quality)]
         return b"\x89PNG-fake" if type == "png" else b"\xff\xd8-fake"
@@ -147,6 +154,25 @@ class TestFraming:
         assert (image.media_type, image.width_px, image.height_px) == ("image/jpeg", 1280, 720)
         assert page.screenshots == [("jpeg", 85)]
         assert (tar1090._CENTER_JS, [33.7, -117.8, 11]) in page.calls
+
+    def test_waits_for_the_photo_only_with_the_info_panel(self):
+        r, page = renderer_with_fake_page(center="grid")
+        r.render("a1b2c3", self.POSITION)
+        assert not any(c[0] == "wait_for_function" for c in page.calls)
+        r, page = renderer_with_fake_page(center="grid", info_panel=True, photo_wait_s=5.0)
+        r.render("a1b2c3", self.POSITION)
+        assert ("wait_for_function", (tar1090._PHOTO_SETTLED_JS, 5000.0)) in page.calls
+        r, page = renderer_with_fake_page(center="grid", info_panel=True, photo_wait_s=0.0)
+        r.render("a1b2c3", self.POSITION)
+        assert not any(c[0] == "wait_for_function" for c in page.calls)
+
+    def test_late_photo_does_not_stop_the_screenshot(self, caplog):
+        r, page = renderer_with_fake_page(center="grid", info_panel=True, photo_wait_s=2.0)
+        page.photo_never_loads = True
+        with caplog.at_level("INFO"):
+            image = r.render("a1b2c3", self.POSITION)
+        assert image.data == b"\xff\xd8-fake"
+        assert "photo for a1b2c3 did not load within 2 s" in caplog.text
 
     def test_png_when_asked(self):
         r, page = renderer_with_fake_page(image_format="png", width_px=800, height_px=800)
@@ -177,7 +203,7 @@ class TestFraming:
     def test_selects_then_frames_then_deselects(self):
         r, page = renderer_with_fake_page(center="grid")
         r.render("a1b2c3", self.POSITION)
-        scripts = [script for script, _ in page.calls]
+        scripts = [script for script, _ in page.calls if script != "wait_for_function"]
         assert scripts == [tar1090._SELECT_JS, tar1090._CENTER_JS, tar1090._DESELECT_JS]
 
     def test_unknown_aircraft(self):

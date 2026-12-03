@@ -57,6 +57,9 @@ show_receiver = false
 # when that site has one. (planespotters.net does not serve automated
 # clients, so it stays off.)
 info_panel = false
+# With the panel on, wait up to this long for the aircraft photo to load before
+# taking the screenshot; it goes ahead without the photo when the site is slow.
+photo_wait = "8 s"
 # With labels on (enableLabels below), label only the sighted aircraft.
 labels_selected_only = false
 ring_distances = ["1 mi", "2 mi", "5 mi"]

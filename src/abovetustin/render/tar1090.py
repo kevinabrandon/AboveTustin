@@ -102,6 +102,19 @@ _FIT_TRACK_JS = """([hex, lat, lon, zoom, pad]) => {
     return segs.length;
 }"""
 _DESELECT_JS = "() => deselectAllPlanes()"
+# True once tar1090 has finished with the selected aircraft's photo: the
+# database entry is in, planespotting.be has answered (a photo or none), and
+# if there is a photo the <img> has loaded. Mirrors refreshPhoto() and
+# displayPhoto() in tar1090's script.js.
+_PHOTO_SETTLED_JS = """() => {
+    const p = SelectedPlane;
+    if (!p || !showPictures || p.icao[0] == '~') return true;
+    if (!p.dbinfoLoaded || !p.psAPIresponse) return false;
+    const photos = p.psAPIresponse.photos || p.psAPIresponse.images;
+    if (!photos || photos.length == 0) return true;
+    const img = document.getElementById('airplanePhoto');
+    return !!img && img.complete && img.naturalWidth > 0;
+}"""
 _SELECTED_LABELS_ONLY_JS = "() => toggleMultiSelect('on')"
 
 
@@ -136,6 +149,9 @@ class RenderConfig:
     info_panel: bool = False
     #: With labels enabled (enableLabels in url_params), label only the sighted aircraft.
     labels_selected_only: bool = False
+    #: With the info panel on, how long to wait for the aircraft photo to load
+    #: before taking the screenshot without it. 0 does not wait.
+    photo_wait_s: float = 8.0
     ring_distances_m: tuple[float, ...] = DEFAULT_RING_DISTANCES_M
     #: Playwright browser channel: "chrome", "msedge", or "" for its own chromium.
     browser_channel: str = "chrome"
@@ -286,6 +302,7 @@ class Tar1090Renderer:
                 raise RenderError(f"{hex_code} is not on the map")
             self._frame(hex_code, position)
             self._page.wait_for_timeout(1500)
+            self._wait_for_photo(hex_code)
             if self.config.image_format == "jpeg":
                 data = self._page.screenshot(type="jpeg", quality=self.config.jpeg_quality)
             else:
@@ -301,6 +318,21 @@ class Tar1090Renderer:
             self.config.width_px,
             self.config.height_px,
         )
+
+    def _wait_for_photo(self, hex_code: str) -> None:
+        """Give planespotting.be and the photo itself time to arrive; the
+        screenshot goes ahead without them when they are late."""
+        assert self._page is not None
+        if not self.config.info_panel or self.config.photo_wait_s <= 0:
+            return
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+        try:
+            self._page.wait_for_function(
+                _PHOTO_SETTLED_JS, timeout=self.config.photo_wait_s * 1000, polling=250
+            )
+        except PlaywrightTimeout:
+            log.info("photo for %s did not load within %.0f s", hex_code, self.config.photo_wait_s)
 
     def _frame(self, hex_code: str, position: LatLonDeg) -> None:
         assert self._page is not None

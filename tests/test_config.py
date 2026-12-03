@@ -38,6 +38,7 @@ def test_example_file_parses():
     assert cfg.render.show_receiver is False
     assert cfg.render.ring_distances_m == pytest.approx((1609.344, 3218.688, 8046.72))
     assert cfg.render.reload_after_s == 3600.0
+    assert cfg.render.photo_wait_s == 8.0
     assert cfg.image_dir == Path("~/.local/share/abovetustin/images").expanduser()
     assert cfg.post.template == config.DEFAULT_TEMPLATE
     assert cfg.post.hashtags == ("#ADSB", "#readsb")

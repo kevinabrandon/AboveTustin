@@ -169,6 +169,7 @@ def parse(text: str) -> Config:
                 show_receiver=render.boolean("show_receiver", False),
                 info_panel=render.boolean("info_panel", False),
                 labels_selected_only=render.boolean("labels_selected_only", False),
+                photo_wait_s=render.quantity("photo_wait", "s", "8 s"),
                 ring_distances_m=tuple(
                     render.quantities("ring_distances", "m", ["1 mi", "2 mi", "5 mi"])
                 ),
