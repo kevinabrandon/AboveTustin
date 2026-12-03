@@ -48,9 +48,11 @@ _RULE_QUANTITIES = {
     "vertical_rate_max": ("m/s", "vertical_rate_max_m_per_s"),
 }
 _RULE_ANGLES = ("elevation_min_deg", "elevation_max_deg", "heading_min_deg", "heading_max_deg")
-_RULE_FLAGS = ("anonymous", "on_ground")
+_RULE_FLAGS = ("anonymous", "on_ground", "route_known")
+_RULE_AIRPORTS = ("origin", "destination")
 _RULE_KEYS = (
     {"tag", "template", "hours", "weekdays"}
+    | set(_RULE_AIRPORTS)
     | set(_RULE_QUANTITIES)
     | set(_RULE_ANGLES)
     | set(_RULE_FLAGS)
@@ -196,6 +198,18 @@ def _rule(post: _Section, index: int, raw: Any) -> Rule:
     for key in _RULE_FLAGS:
         if key in section.table:
             fields[key] = section.boolean(key, False)
+    for key in _RULE_AIRPORTS:
+        if key in section.table:
+            codes = section.table[key]
+            if (
+                not isinstance(codes, list)
+                or not codes
+                or not all(isinstance(c, str) and 2 <= len(c.strip()) <= 4 for c in codes)
+            ):
+                raise ConfigError(
+                    f'[{section.name}] {key} must be a list of airport codes, like ["SNA"]'
+                )
+            fields[key] = frozenset(c.strip().upper() for c in codes)
     if "hours" in section.table:
         fields["hours"] = section.hours("hours")
     if "weekdays" in section.table:

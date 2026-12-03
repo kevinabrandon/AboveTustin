@@ -76,6 +76,16 @@ image_dir = "~/.local/share/abovetustin/images"
 #   MapDim, useRouteAPI, darkMode, darkerColors, ColoredTrails, monochromeMarkers, ...
 [render.toggles]
 
+[routes]
+# Look up where each flight came from and is going, by callsign, in the
+# standing data Virtual Radar Server maintains, as served by adsb.lol. Fills
+# ${route}, ${origin}, ${dest} and friends, and the origin/destination rules.
+enabled = true
+url = "https://vrs-standing-data.adsb.lol/routes/{prefix}/{callsign}.json"
+timeout = "10 s"
+# How long an answer is remembered, so a callsign that passes twice costs one request.
+cache = "6 h"
+
 [post]
 # The text of a post. Placeholders are ${name}; the full list is in
 # src/abovetustin/post/template.py. This is the v1 template.
@@ -90,7 +100,8 @@ hashtags = ["#ADSB", "#readsb"]
 # distance_min/max, speed_min/max, vertical_rate_min/max (strings with units),
 # elevation_min_deg/max_deg, heading_min_deg/max_deg (may wrap through north),
 # hours ("23:00-07:00", may cross midnight), weekdays (["sat", "sun"]),
-# anonymous and on_ground (true/false). These are v1's hashtags.
+# anonymous, on_ground and route_known (true/false), origin and destination
+# (lists of airport codes, ICAO or IATA). These are v1's hashtags.
 [[post.rules]]
 tag = "#AfterHours"
 hours = "23:00-07:00"
@@ -127,9 +138,23 @@ tag = "#FlyingFast"
 speed_min = "500 mph"
 
 [[post.rules]]
+# When the route is known, say it. The first matching rule with a template wins.
+route_known = true
+template = "#${flight} ${route} : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
+
+[[post.rules]]
 # MLAT and TIS-B addresses identify nothing, so do not pretend they are a flight.
 anonymous = true
 template = "Unidentified aircraft ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
+
+[[post.rules]]
+# Flights ending, or starting, at the airport down the road. John Wayne, for Tustin.
+tag = "#WelcomeHome"
+destination = ["SNA"]
+
+[[post.rules]]
+tag = "#ComeBackSoon"
+origin = ["SNA"]
 
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.

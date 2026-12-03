@@ -51,13 +51,24 @@ def test_example_file_parses():
         "#MovingQuickly",
         "#FlyingFast",
         None,
+        None,
+        "#WelcomeHome",
+        "#ComeBackSoon",
     ]
+    assert cfg.post.rules[7].route_known is True and "${route}" in (
+        cfg.post.rules[7].template or ""
+    )
+    assert cfg.post.rules[8].anonymous is True and cfg.post.rules[8].template
+    assert cfg.post.rules[9].destination == frozenset({"SNA"})
+    assert cfg.post.rules[10].origin == frozenset({"SNA"})
+    assert cfg.routes is not None
+    assert cfg.routes.url.startswith("https://vrs-standing-data.adsb.lol/")
+    assert (cfg.routes.timeout_s, cfg.routes.cache_s) == (10.0, 21600.0)
     landing = cfg.post.rules[2]
     assert landing.altitude_min_m == pytest.approx(304.8)
     assert landing.altitude_max_m == pytest.approx(762.0)
     assert (landing.heading_min_deg, landing.heading_max_deg) == (157.5, 247.5)
     assert cfg.post.rules[0].hours == (time(23, 0), time(7, 0))
-    assert cfg.post.rules[-1].anonymous is True and cfg.post.rules[-1].template
     assert cfg.bluesky is None
 
 
@@ -118,6 +129,38 @@ class TestBlueskySection:
     def test_missing_password_names_the_key(self):
         with pytest.raises(config.ConfigError, match=r"\[bluesky\] is missing app_password"):
             config.parse(MINIMAL + '[bluesky]\nhandle = "a.b.c"\n')
+
+
+class TestRoutesSection:
+    def test_can_be_disabled(self):
+        assert config.parse(MINIMAL + "[routes]\nenabled = false\n").routes is None
+
+    def test_values(self):
+        cfg = config.parse(MINIMAL + '[routes]\nurl = "http://x/{callsign}"\ncache = "1 h"\n')
+        assert cfg.routes is not None
+        assert (cfg.routes.url, cfg.routes.cache_s, cfg.routes.timeout_s) == (
+            "http://x/{callsign}",
+            3600.0,
+            10.0,
+        )
+
+    def test_rule_airports_are_upper_cased(self):
+        cfg = config.parse(
+            MINIMAL + '[[post.rules]]\ntag = "#Home"\ndestination = ["sna", "KLAX"]\n'
+        )
+        assert cfg.post.rules[0].destination == frozenset({"SNA", "KLAX"})
+        assert cfg.post.rules[0].origin == frozenset()
+
+    @pytest.mark.parametrize("value", ['"SNA"', "[]", '["S"]', '["TOOLONG"]'])
+    def test_rule_airports_must_be_codes(self, value):
+        with pytest.raises(config.ConfigError, match="origin must be a list of airport codes"):
+            config.parse(MINIMAL + f'[[post.rules]]\ntag = "#x"\norigin = {value}\n')
+
+    def test_rule_route_known_is_a_flag(self):
+        cfg = config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = false\n')
+        assert cfg.post.rules[0].route_known is False
+        with pytest.raises(config.ConfigError, match="route_known must be true or false"):
+            config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = "yes"\n')
 
 
 def test_render_can_be_disabled():
