@@ -57,12 +57,12 @@ show_receiver = false
 info_panel = false
 # Where the photo comes from: "planespotting" (planespotting.be, no setup,
 # mostly European coverage), "planespotters" (planespotters.net, worldwide
-# coverage, needs photo_contact) or "none".
+# coverage, needs operator_contact) or "none".
 photo_source = "planespotting"
 # planespotters.net asks automated clients to identify themselves with a contact
 # URL or email in the User-Agent. It is sent with every photo lookup, so it has
 # to be yours, not this project's.
-# photo_contact = "https://example.org/about-my-bot"
+# operator_contact = "https://example.org/about-my-bot"
 # With the panel on, wait up to this long for the aircraft photo to load before
 # taking the screenshot; it goes ahead without the photo when the site is slow.
 photo_wait = "8 s"

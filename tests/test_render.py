@@ -83,10 +83,10 @@ class TestPageUrl:
 
     def test_user_agent_suffix(self):
         assert tar1090.user_agent_suffix(tar1090.RenderConfig(url=CONFIG.url)) == ""
-        with_url = tar1090.RenderConfig(url=CONFIG.url, photo_contact="https://x.org/bot")
+        with_url = tar1090.RenderConfig(url=CONFIG.url, operator_contact="https://x.org/bot")
         assert tar1090.user_agent_suffix(with_url).startswith("abovetustin/")
         assert tar1090.user_agent_suffix(with_url).endswith(" (+https://x.org/bot)")
-        with_mail = tar1090.RenderConfig(url=CONFIG.url, photo_contact=" bot@x.org ")
+        with_mail = tar1090.RenderConfig(url=CONFIG.url, operator_contact=" bot@x.org ")
         assert tar1090.user_agent_suffix(with_mail).endswith(" (bot@x.org)")
 
     def test_toggles(self):

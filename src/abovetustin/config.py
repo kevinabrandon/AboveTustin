@@ -144,10 +144,10 @@ def parse(text: str) -> Config:
 
     if (
         render.string("photo_source", "planespotting") == "planespotters"
-        and not render.string("photo_contact", "").strip()
+        and not render.string("operator_contact", "").strip()
     ):
         raise ConfigError(
-            '[render] photo_source = "planespotters" needs photo_contact: planespotters.net '
+            '[render] photo_source = "planespotters" needs operator_contact: planespotters.net '
             "requires a contact URL or email in the User-Agent of every lookup"
         )
 
@@ -180,7 +180,7 @@ def parse(text: str) -> Config:
                 labels_selected_only=render.boolean("labels_selected_only", False),
                 photo_wait_s=render.quantity("photo_wait", "s", "8 s"),
                 photo_source=render.choice("photo_source", PHOTO_SOURCES, "planespotting"),
-                photo_contact=render.string("photo_contact", ""),
+                operator_contact=render.string("operator_contact", ""),
                 ring_distances_m=tuple(
                     render.quantities("ring_distances", "m", ["1 mi", "2 mi", "5 mi"])
                 ),

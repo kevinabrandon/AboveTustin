@@ -15,8 +15,10 @@ suppressed; ``show_receiver = true`` puts the marker and rings back, at
 selected-aircraft panel, with the photo from ``photo_source``:
 planespotting.be needs nothing but has mostly European coverage;
 planespotters.net covers the world but asks automated clients to say who
-they are, so it requires ``photo_contact``, a URL or email that goes out
-in the browser's User-Agent with every lookup.
+runs them, so it requires ``operator_contact``: a URL or email for the
+person operating the bot, sent in the browser's User-Agent with every
+lookup. (The photographer's credit comes back with each photo and tar1090
+draws it under the picture.)
 
 ``center`` chooses the framing of each image:
 
@@ -156,8 +158,10 @@ class RenderConfig:
     photo_wait_s: float = 8.0
     #: One of PHOTO_SOURCES.
     photo_source: str = "planespotting"
-    #: A URL or email identifying this installation, required by planespotters.net.
-    photo_contact: str = ""
+    #: How to reach whoever runs this bot, a URL or email; planespotters.net
+    #: requires it of automated clients. Not the photographer: that credit
+    #: arrives with each photo.
+    operator_contact: str = ""
     ring_distances_m: tuple[float, ...] = DEFAULT_RING_DISTANCES_M
     #: Playwright browser channel: "chrome", "msedge", or "" for its own chromium.
     browser_channel: str = "chrome"
@@ -236,7 +240,7 @@ def user_agent_suffix(config: RenderConfig) -> str:
     """What is appended to the browser's User-Agent when a contact is set:
     ``abovetustin/2.0 (+https://example.org/bot)``, the form planespotters.net
     asks for. Empty without a contact."""
-    contact = config.photo_contact.strip()
+    contact = config.operator_contact.strip()
     if not contact:
         return ""
     if "://" in contact:

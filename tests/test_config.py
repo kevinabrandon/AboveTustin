@@ -39,7 +39,7 @@ def test_example_file_parses():
     assert cfg.render.ring_distances_m == pytest.approx((1609.344, 3218.688, 8046.72))
     assert cfg.render.reload_after_s == 3600.0
     assert cfg.render.photo_wait_s == 8.0
-    assert (cfg.render.photo_source, cfg.render.photo_contact) == ("planespotting", "")
+    assert (cfg.render.photo_source, cfg.render.operator_contact) == ("planespotting", "")
     assert cfg.image_dir == Path("~/.local/share/abovetustin/images").expanduser()
     assert cfg.post.template == config.DEFAULT_TEMPLATE
     assert cfg.post.hashtags == ("#ADSB", "#readsb")
@@ -239,12 +239,15 @@ class TestRoutesSection:
 
 def test_photo_source():
     cfg = config.parse(
-        MINIMAL + '[render]\nphoto_source = "planespotters"\nphoto_contact = "https://x.org"\n'
+        MINIMAL + '[render]\nphoto_source = "planespotters"\noperator_contact = "https://x.org"\n'
     )
     assert cfg.render is not None
-    assert (cfg.render.photo_source, cfg.render.photo_contact) == ("planespotters", "https://x.org")
+    assert (cfg.render.photo_source, cfg.render.operator_contact) == (
+        "planespotters",
+        "https://x.org",
+    )
     assert config.parse(MINIMAL + '[render]\nphoto_source = "none"\n').render.photo_source == "none"
-    with pytest.raises(config.ConfigError, match="needs photo_contact"):
+    with pytest.raises(config.ConfigError, match="needs operator_contact"):
         config.parse(MINIMAL + '[render]\nphoto_source = "planespotters"\n')
     with pytest.raises(config.ConfigError, match="photo_source must be one of"):
         config.parse(MINIMAL + '[render]\nphoto_source = "flickr"\n')
