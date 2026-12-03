@@ -7,6 +7,7 @@ import pytest
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import template
 from abovetustin.post.template import PostConfig, Rule
+from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -35,6 +36,14 @@ CLOSEST = Aircraft(
     observed_at=T0,
 )
 SIGHTING = Sighting(CLOSEST, T0 - timedelta(seconds=12), T0 + timedelta(seconds=9), samples=22)
+ROUTE = Route(
+    "SKW4530",
+    (
+        Airport("KSMF", "SMF", "Sacramento International Airport", "Sacramento", 38.7, -121.6),
+        Airport("KSNA", "SNA", "John Wayne Airport", "Santa Ana", 33.7, -117.9),
+    ),
+)
+ROUTED = replace(SIGHTING, route=ROUTE)
 
 V1_TEMPLATE = (
     "#${flight} : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, "
@@ -48,6 +57,18 @@ class TestVariables:
         assert text == (
             "#SKW4530 : 0.2 mi away @ 1600 ft and 59.7° frm hrzn, heading SW @ 132mi/h 20:02:31."
         )
+
+    def test_route_variables(self):
+        v = template.variables(ROUTED, PACIFIC)
+        assert (v["route"], v["origin"], v["dest"]) == ("SMF-SNA", "SMF", "SNA")
+        assert (v["origin_icao"], v["dest_icao"]) == ("KSMF", "KSNA")
+        assert (v["origin_city"], v["dest_city"]) == ("Sacramento", "Santa Ana")
+        unknown = template.variables(SIGHTING, PACIFIC)
+        assert {unknown[k] for k in ("route", "origin", "dest", "dest_city")} == {"?"}
+
+    def test_route_in_the_template(self):
+        cfg = PostConfig("#${flight} ${route} to ${dest_city}", tz=PACIFIC)
+        assert template.compose(ROUTED, cfg, 300) == "#SKW4530 SMF-SNA to Santa Ana"
 
     def test_every_variable_renders(self):
         v = template.variables(SIGHTING, PACIFIC)
@@ -145,6 +166,22 @@ class TestRules:
         anon = replace(SIGHTING, closest=replace(CLOSEST, hex="~f00001", flight=None))
         assert Rule(anonymous=True).matches(anon, self.LOCAL)
         assert self.match(on_ground=False)
+
+    def test_route_known(self):
+        assert self.match(route_known=False)
+        assert not self.match(route_known=True)
+        assert Rule(route_known=True).matches(ROUTED, self.LOCAL)
+        assert not Rule(route_known=False).matches(ROUTED, self.LOCAL)
+
+    def test_origin_and_destination_codes(self):
+        assert Rule(destination=frozenset({"SNA"})).matches(ROUTED, self.LOCAL)
+        assert Rule(destination=frozenset({"KSNA", "LAX"})).matches(ROUTED, self.LOCAL)
+        assert not Rule(destination=frozenset({"SMF"})).matches(ROUTED, self.LOCAL)
+        assert Rule(origin=frozenset({"SMF"})).matches(ROUTED, self.LOCAL)
+        assert not Rule(origin=frozenset({"SNA"})).matches(ROUTED, self.LOCAL)
+        # No route: an airport condition fails, like any other condition on a missing value.
+        assert not self.match(destination=frozenset({"SNA"}))
+        assert self.match(tag="#x", destination=frozenset())
 
     def test_unknown_value_fails_a_range_condition(self):
         no_alt = replace(SIGHTING, closest=replace(CLOSEST, altitude_m=None))

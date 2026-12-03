@@ -7,6 +7,7 @@ import logging
 import sys
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from abovetustin import config as config_module
@@ -18,6 +19,7 @@ from abovetustin.post.template import compose
 from abovetustin.post.text import summary
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
+from abovetustin.source.routes import RouteLookup
 from abovetustin.tracker import Sighting, Tracker
 
 log = logging.getLogger("abovetustin")
@@ -26,6 +28,8 @@ log = logging.getLogger("abovetustin")
 Sink = Callable[[Post], None]
 #: Produces the map image for a sighting, or None if it cannot.
 Render = Callable[[Sighting], bytes | None]
+#: Adds what the receiver could not know, such as the route, to a completed sighting.
+Enrich = Callable[[Sighting], Sighting]
 
 
 def poll_loop(
@@ -34,16 +38,18 @@ def poll_loop(
     sinks: Sequence[Sink],
     interval_s: float,
     *,
+    enrich: Enrich | None = None,
     render: Render | None = None,
     when_idle: Callable[[], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     max_polls: int | None = None,
 ) -> int:
-    """Poll ``fetch`` every ``interval_s``, feed the tracker, render an image
-    for each completed sighting and hand the post to every sink. Returns the
-    number of sightings. A failing fetch is logged and skipped; a failing sink
-    is logged and the others still run. ``when_idle`` runs on polls where
-    nothing is being tracked, for housekeeping that would disturb a track.
+    """Poll ``fetch`` every ``interval_s``, feed the tracker, pass each
+    completed sighting through ``enrich``, render an image for it and hand the
+    post to every sink. Returns the number of sightings. A failing fetch is
+    logged and skipped; a failing sink is logged and the others still run.
+    ``when_idle`` runs on polls where nothing is being tracked, for
+    housekeeping that would disturb a track.
     """
     sightings = 0
     polls = 0
@@ -66,6 +72,8 @@ def poll_loop(
                     log.info("tracking %s", summary(provisional))
             for sighting in completed:
                 sightings += 1
+                if enrich is not None:
+                    sighting = enrich(sighting)
                 log.info("sighting %s", summary(sighting))
                 post = Post(sighting, render(sighting) if render is not None else None)
                 for sink in sinks:
@@ -141,9 +149,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     def fetch() -> readsb.Snapshot:
         return readsb.fetch(cfg.source.url, cfg.receiver, cfg.source.timeout_s)
 
+    enrich = None if cfg.routes is None else _with_route(RouteLookup(cfg.routes))
+
     try:
         if cfg.render is None:
-            poll_loop(fetch, tracker, sinks, cfg.source.poll_interval_s)
+            poll_loop(fetch, tracker, sinks, cfg.source.poll_interval_s, enrich=enrich)
         else:
             with Tar1090Renderer(cfg.render, cfg.receiver) as renderer:
                 poll_loop(
@@ -151,6 +161,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     tracker,
                     sinks,
                     cfg.source.poll_interval_s,
+                    enrich=enrich,
                     render=lambda s: _render_or_none(renderer, s),
                     when_idle=renderer.reload_if_stale,
                 )
@@ -177,11 +188,12 @@ def _check(cfg: config_module.Config) -> int:
             log.error("bluesky: login as %s failed: %s", cfg.bluesky.handle, exc)
             return 1
     log.info(
-        "config ok: alarm zone %.1f km / %.0f°, %d post rules, rendering %s",
+        "config ok: alarm zone %.1f km / %.0f°, %d post rules, rendering %s, route lookup %s",
         cfg.tracker.distance_alarm_m / 1000,
         cfg.tracker.elevation_alarm_deg,
         len(cfg.post.rules),
         "on" if cfg.render else "off",
+        "on" if cfg.routes else "off",
     )
     return 0
 
@@ -197,6 +209,18 @@ def _compose(cfg: config_module.Config, last: int) -> int:
         text = compose(sighting, cfg.post, MAX_LENGTH)
         print(f"{text}\n    [{len(text)} chars, image: {image_name or 'none'}]")
     return 0
+
+
+def _with_route(lookup: RouteLookup) -> Enrich:
+    """Attach the callsign's route to a sighting, when it has one."""
+
+    def enrich(sighting: Sighting) -> Sighting:
+        closest = sighting.closest
+        if closest.is_anonymous:
+            return sighting
+        return replace(sighting, route=lookup.lookup(closest.flight))
+
+    return enrich
 
 
 def _render_or_none(renderer: Tar1090Renderer, sighting: Sighting) -> bytes | None:

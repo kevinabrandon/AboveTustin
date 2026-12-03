@@ -16,9 +16,11 @@ from typing import Any
 
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post
+from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
-SCHEMA_VERSION = 1
+#: 2 added ``route``; a schema 1 record reads back with no route.
+SCHEMA_VERSION = 2
 
 
 def record(sighting: Sighting, image_name: str | None = None) -> dict[str, Any]:
@@ -32,6 +34,7 @@ def record(sighting: Sighting, image_name: str | None = None) -> dict[str, Any]:
         "samples": sighting.samples,
         "image": image_name,
         "closest": closest,
+        "route": None if sighting.route is None else asdict(sighting.route),
     }
 
 
@@ -44,7 +47,14 @@ def from_record(record: dict[str, Any]) -> Sighting:
         first_seen_at=datetime.fromisoformat(record["first_seen_at"]),
         last_seen_at=datetime.fromisoformat(record["last_seen_at"]),
         samples=int(record["samples"]),
+        route=_route(record.get("route")),
     )
+
+
+def _route(data: dict[str, Any] | None) -> Route | None:
+    if data is None:
+        return None
+    return Route(data["callsign"], tuple(Airport(**a) for a in data["airports"]))
 
 
 def read(path: Path) -> Iterator[tuple[Sighting, str | None]]:

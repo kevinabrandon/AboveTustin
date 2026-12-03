@@ -76,6 +76,35 @@ def test_one_pass_reaches_every_sink():
     assert sleeps == [0.5] * 5
 
 
+def test_enrich_runs_before_render_and_sinks(caplog):
+    from dataclasses import replace
+
+    from abovetustin.route import Airport, Route
+
+    route = Route("TEST001", (Airport("KSMF", "SMF", "n", "c", 0.0, 0.0),) * 2)
+    source = FakeSource(snapshots(800.0, None, None))
+    seen, rendered = [], []
+
+    def render(sighting):
+        rendered.append(sighting.route)
+        return b"png"
+
+    with caplog.at_level(logging.INFO, logger="abovetustin"):
+        main.poll_loop(
+            source,
+            Tracker(CONFIG),
+            [seen.append],
+            interval_s=0,
+            enrich=lambda s: replace(s, route=route),
+            render=render,
+            sleep=lambda _: None,
+            max_polls=3,
+        )
+    assert rendered == [route]
+    assert seen[0].sighting.route == route
+    assert "sighting TEST001 (SMF-SMF):" in caplog.text
+
+
 def test_render_result_travels_with_the_post():
     source = FakeSource(snapshots(800.0, None, None))
     seen = []

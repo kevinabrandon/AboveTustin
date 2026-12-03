@@ -21,6 +21,8 @@ from abovetustin.geomath import LatLonDeg
 from abovetustin.post.bluesky import BlueskyConfig
 from abovetustin.post.template import PostConfig, Rule, TemplateError, validate_template
 from abovetustin.render.tar1090 import CENTER_MODES, RenderConfig
+from abovetustin.source.routes import DEFAULT_URL as DEFAULT_ROUTES_URL
+from abovetustin.source.routes import RouteConfig
 from abovetustin.tracker import TrackerConfig
 
 DEFAULT_PATH = Path("~/.config/abovetustin/config.toml")
@@ -46,9 +48,11 @@ _RULE_QUANTITIES = {
     "vertical_rate_max": ("m/s", "vertical_rate_max_m_per_s"),
 }
 _RULE_ANGLES = ("elevation_min_deg", "elevation_max_deg", "heading_min_deg", "heading_max_deg")
-_RULE_FLAGS = ("anonymous", "on_ground")
+_RULE_FLAGS = ("anonymous", "on_ground", "route_known")
+_RULE_AIRPORTS = ("origin", "destination")
 _RULE_KEYS = (
     {"tag", "template", "hours", "weekdays"}
+    | set(_RULE_AIRPORTS)
     | set(_RULE_QUANTITIES)
     | set(_RULE_ANGLES)
     | set(_RULE_FLAGS)
@@ -77,6 +81,8 @@ class Config:
     render: RenderConfig | None
     #: Where rendered images are kept.
     image_dir: Path
+    #: None when route lookup is disabled.
+    routes: RouteConfig | None
     post: PostConfig
     #: None when no Bluesky account is configured; the bot then only logs.
     bluesky: BlueskyConfig | None
@@ -102,6 +108,7 @@ def parse(text: str) -> Config:
     tracker = _Section(data, "tracker")
     log = _Section(data, "log", required=False)
     render = _Section(data, "render", required=False)
+    routes = _Section(data, "routes", required=False)
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
 
@@ -142,6 +149,15 @@ def parse(text: str) -> Config:
             else None
         ),
         image_dir=Path(render.string("image_dir", str(DEFAULT_IMAGE_DIR))).expanduser(),
+        routes=(
+            RouteConfig(
+                url=routes.string("url", DEFAULT_ROUTES_URL),
+                timeout_s=routes.quantity("timeout", "s", "10 s"),
+                cache_s=routes.quantity("cache", "s", "6 h"),
+            )
+            if routes.boolean("enabled", True)
+            else None
+        ),
         post=PostConfig(
             template=post.template("template", DEFAULT_TEMPLATE),
             hashtags=tuple(post.strings("hashtags", [])),
@@ -182,6 +198,18 @@ def _rule(post: _Section, index: int, raw: Any) -> Rule:
     for key in _RULE_FLAGS:
         if key in section.table:
             fields[key] = section.boolean(key, False)
+    for key in _RULE_AIRPORTS:
+        if key in section.table:
+            codes = section.table[key]
+            if (
+                not isinstance(codes, list)
+                or not codes
+                or not all(isinstance(c, str) and 2 <= len(c.strip()) <= 4 for c in codes)
+            ):
+                raise ConfigError(
+                    f'[{section.name}] {key} must be a list of airport codes, like ["SNA"]'
+                )
+            fields[key] = frozenset(c.strip().upper() for c in codes)
     if "hours" in section.table:
         fields["hours"] = section.hours("hours")
     if "weekdays" in section.table:

@@ -7,6 +7,7 @@ import pytest
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post, jsonl, text
 from abovetustin.post.images import ImageDirectory
+from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
 T0 = datetime(2026, 1, 1, 20, 2, 31, tzinfo=UTC)
@@ -33,6 +34,14 @@ CLOSEST = Aircraft(
     observed_at=T0,
 )
 SIGHTING = Sighting(CLOSEST, T0 - timedelta(seconds=12), T0 + timedelta(seconds=9), samples=22)
+ROUTE = Route(
+    "TEST001",
+    (
+        Airport("KSMF", "SMF", "Sacramento International Airport", "Sacramento", 38.7, -121.6),
+        Airport("KSNA", "SNA", "John Wayne Airport", "Santa Ana", 33.7, -117.9),
+    ),
+)
+ROUTED = replace(SIGHTING, route=ROUTE)
 
 
 class TestSummary:
@@ -62,6 +71,9 @@ class TestSummary:
             "TEST001: 0.2 mi away, on the ground, 0.0° above the horizon"
         )
 
+    def test_route_joins_the_label(self):
+        assert text.summary(ROUTED, tz=UTC).startswith("TEST001 (SMF-SNA): 0.2 mi away")
+
     def test_speed_without_heading_is_omitted(self):
         no_track = replace(CLOSEST, track_deg=None)
         assert "mph" not in text.summary(replace(SIGHTING, closest=no_track), tz=UTC)
@@ -71,7 +83,8 @@ class TestJsonl:
     def test_record_is_json_ready_and_si(self):
         rec = jsonl.record(SIGHTING)
         json.dumps(rec)
-        assert rec["schema"] == 1
+        assert rec["schema"] == 2
+        assert rec["route"] is None
         assert rec["samples"] == 22
         assert rec["first_seen_at"] == "2026-01-01T20:02:19+00:00"
         assert rec["closest"]["hex"] == "a1b2c3"
@@ -111,6 +124,17 @@ class TestImages:
 
     def test_from_record_rebuilds_the_sighting(self):
         assert jsonl.from_record(json.loads(json.dumps(jsonl.record(SIGHTING)))) == SIGHTING
+
+    def test_route_round_trips(self):
+        rec = json.loads(json.dumps(jsonl.record(ROUTED)))
+        assert rec["route"]["airports"][1]["iata"] == "SNA"
+        assert jsonl.from_record(rec) == ROUTED
+
+    def test_schema_1_record_reads_back_without_a_route(self):
+        rec = jsonl.record(SIGHTING)
+        del rec["route"]
+        rec["schema"] = 1
+        assert jsonl.from_record(rec) == SIGHTING
 
     def test_read_yields_sightings_with_image_names(self, tmp_path):
         path = tmp_path / "s.jsonl"

@@ -18,6 +18,7 @@ from datetime import datetime, time, tzinfo
 from string import Template
 
 from abovetustin import geomath, units
+from abovetustin.route import Airport
 from abovetustin.tracker import Sighting
 from abovetustin.units import Magnitude
 
@@ -45,6 +46,13 @@ VARIABLES = {
     "rssi": "signal strength at closest approach, dB",
     "time": "local time at closest approach, HH:MM:SS",
     "date": "local date at closest approach, YYYY-MM-DD",
+    "route": "the route's airport codes, e.g. SMF-SNA, if known",
+    "origin": "where the flight started, as an IATA code (else ICAO), if known",
+    "origin_icao": "the origin's ICAO code, if known",
+    "origin_city": "the city the origin airport serves, if known",
+    "dest": "where the flight is going, as an IATA code (else ICAO), if known",
+    "dest_icao": "the destination's ICAO code, if known",
+    "dest_city": "the city the destination airport serves, if known",
 }
 
 UNKNOWN = "?"
@@ -98,6 +106,11 @@ class Rule:
     weekdays: frozenset[str] = frozenset()
     anonymous: bool | None = None
     on_ground: bool | None = None
+    #: Whether the callsign's route was found.
+    route_known: bool | None = None
+    #: Airport codes, ICAO or IATA; the flight's origin (destination) must be one of them.
+    origin: frozenset[str] = frozenset()
+    destination: frozenset[str] = frozenset()
 
     def matches(self, sighting: Sighting, local_time: datetime) -> bool:
         a = sighting.closest
@@ -116,6 +129,11 @@ class Rule:
             not self.weekdays or WEEKDAYS[local_time.weekday()] in self.weekdays,
             self.anonymous is None or a.is_anonymous == self.anonymous,
             self.on_ground is None or a.on_ground == self.on_ground,
+            self.route_known is None or (sighting.route is not None) == self.route_known,
+            _airport_in(None if sighting.route is None else sighting.route.origin, self.origin),
+            _airport_in(
+                None if sighting.route is None else sighting.route.destination, self.destination
+            ),
         )
         return all(checks)
 
@@ -144,6 +162,10 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
     def num(value: Magnitude | None, fmt: str) -> str:
         return UNKNOWN if value is None else format(value, fmt)
 
+    route = sighting.route
+    origin = None if route is None else route.origin
+    dest = None if route is None else route.destination
+
     return {
         "flight": a.ident,
         "icao": a.hex.upper(),
@@ -167,6 +189,13 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "rssi": num(a.rssi_db, ".1f"),
         "time": local.strftime("%H:%M:%S"),
         "date": local.strftime("%Y-%m-%d"),
+        "route": UNKNOWN if route is None else route.codes,
+        "origin": UNKNOWN if origin is None else origin.code,
+        "origin_icao": UNKNOWN if origin is None else origin.icao,
+        "origin_city": UNKNOWN if origin is None or not origin.location else origin.location,
+        "dest": UNKNOWN if dest is None else dest.code,
+        "dest_icao": UNKNOWN if dest is None else dest.icao,
+        "dest_city": UNKNOWN if dest is None or not dest.location else dest.location,
     }
 
 
@@ -204,6 +233,12 @@ def _heading_within(value_deg: float | None, low_deg: float | None, high_deg: fl
     if low_deg <= high_deg:
         return low_deg <= value_deg <= high_deg
     return value_deg >= low_deg or value_deg <= high_deg  # wraps through north
+
+
+def _airport_in(airport: Airport | None, codes: frozenset[str]) -> bool:
+    if not codes:
+        return True
+    return airport is not None and any(airport.is_called(code) for code in codes)
 
 
 def _hours_within(value: time, window: tuple[time, time] | None) -> bool:

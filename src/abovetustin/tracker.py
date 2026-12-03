@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from abovetustin.aircraft import Aircraft
+from abovetustin.route import Route
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +60,8 @@ class Sighting:
     last_seen_at: datetime
     #: Polls on which the aircraft was in the zone.
     samples: int
+    #: Filled in after the pass, when the callsign's route is known.
+    route: Route | None = None
 
 
 @dataclass(slots=True)
