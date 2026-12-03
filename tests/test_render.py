@@ -70,6 +70,25 @@ class TestPageUrl:
         )
         assert "planespottersAPI%2C1" in tar1090.page_url(config, (33.7, -117.8))
 
+    def test_photo_source_sets_the_toggles(self):
+        def url(source):
+            return tar1090.page_url(
+                tar1090.RenderConfig(url=CONFIG.url, info_panel=True, photo_source=source),
+                (33.7, -117.8),
+            )
+
+        assert "planespottersAPI%2C1%2CplanespottingAPI%2C0" in url("planespotters")
+        assert "planespottersAPI%2C0%2CplanespottingAPI%2C1" in url("planespotting")
+        assert "planespottersAPI%2C0%2CplanespottingAPI%2C0" in url("none")
+
+    def test_user_agent_suffix(self):
+        assert tar1090.user_agent_suffix(tar1090.RenderConfig(url=CONFIG.url)) == ""
+        with_url = tar1090.RenderConfig(url=CONFIG.url, photo_contact="https://x.org/bot")
+        assert tar1090.user_agent_suffix(with_url).startswith("abovetustin/")
+        assert tar1090.user_agent_suffix(with_url).endswith(" (+https://x.org/bot)")
+        with_mail = tar1090.RenderConfig(url=CONFIG.url, photo_contact=" bot@x.org ")
+        assert tar1090.user_agent_suffix(with_mail).endswith(" (bot@x.org)")
+
     def test_toggles(self):
         config = tar1090.RenderConfig(
             url=CONFIG.url, toggles={"MapDim": True, "useRouteAPI": True, "darkMode": False}

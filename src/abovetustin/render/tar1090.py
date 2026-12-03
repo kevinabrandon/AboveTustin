@@ -12,10 +12,11 @@ switched off, the layer with the receiver marker is hidden, and the info
 panel (which prints the aircraft's distance from the receiver) is
 suppressed; ``show_receiver = true`` puts the marker and rings back, at
 ``ring_distances``, and ``info_panel = true`` lets tar1090 show its
-selected-aircraft panel. Of tar1090's two photo sources, planespotters.net
-refuses automated clients (and the renderer does not pretend to be
-anything else), so it is switched off; planespotting.be serves them, so
-it is switched on and supplies the photo when it has one.
+selected-aircraft panel, with the photo from ``photo_source``:
+planespotting.be needs nothing but has mostly European coverage;
+planespotters.net covers the world but asks automated clients to say who
+they are, so it requires ``photo_contact``, a URL or email that goes out
+in the browser's User-Agent with every lookup.
 
 ``center`` chooses the framing of each image:
 
@@ -46,7 +47,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
-from abovetustin import units
+from abovetustin import __version__, units
 from abovetustin.geomath import LatLonDeg
 from abovetustin.render import MapImage
 
@@ -123,6 +124,7 @@ class RenderError(Exception):
 
 
 CENTER_MODES = ("grid", "receiver", "aircraft", "track")
+PHOTO_SOURCES = ("planespotting", "planespotters", "none")
 #: Pixels between the fitted track and the frame edge in "track" mode.
 TRACK_PADDING_PX = 60
 DEFAULT_RING_DISTANCES_M = tuple(units.parse(f"{n} mi", "m") for n in (1, 2, 5))
@@ -152,6 +154,10 @@ class RenderConfig:
     #: With the info panel on, how long to wait for the aircraft photo to load
     #: before taking the screenshot without it. 0 does not wait.
     photo_wait_s: float = 8.0
+    #: One of PHOTO_SOURCES.
+    photo_source: str = "planespotting"
+    #: A URL or email identifying this installation, required by planespotters.net.
+    photo_contact: str = ""
     ring_distances_m: tuple[float, ...] = DEFAULT_RING_DISTANCES_M
     #: Playwright browser channel: "chrome", "msedge", or "" for its own chromium.
     browser_channel: str = "chrome"
@@ -219,8 +225,23 @@ def _default_toggles(config: RenderConfig) -> dict[str, bool]:
     """Settings-menu toggles the renderer sets before the user's own."""
     toggles: dict[str, bool] = {}
     if config.info_panel:
-        toggles.update(planespottersAPI=False, planespottingAPI=True)
+        toggles.update(
+            planespottersAPI=config.photo_source == "planespotters",
+            planespottingAPI=config.photo_source == "planespotting",
+        )
     return toggles
+
+
+def user_agent_suffix(config: RenderConfig) -> str:
+    """What is appended to the browser's User-Agent when a contact is set:
+    ``abovetustin/2.0 (+https://example.org/bot)``, the form planespotters.net
+    asks for. Empty without a contact."""
+    contact = config.photo_contact.strip()
+    if not contact:
+        return ""
+    if "://" in contact:
+        contact = "+" + contact
+    return f"abovetustin/{__version__} ({contact})"
 
 
 class Tar1090Renderer:
@@ -264,9 +285,18 @@ class Tar1090Renderer:
         if self.config.browser_channel:
             launch["channel"] = self.config.browser_channel
         self._browser = self._playwright.chromium.launch(**launch)
-        self._page = self._browser.new_page(
-            viewport={"width": self.config.width_px, "height": self.config.height_px}
-        )
+        page_options: dict[str, object] = {
+            "viewport": {"width": self.config.width_px, "height": self.config.height_px}
+        }
+        suffix = user_agent_suffix(self.config)
+        if suffix:
+            # Keep the browser's own User-Agent, which map tile servers expect,
+            # and add who we are, which planespotters.net expects.
+            probe = self._browser.new_page()
+            browser_agent = probe.evaluate("navigator.userAgent")
+            probe.close()
+            page_options["user_agent"] = f"{browser_agent} {suffix}"
+        self._page = self._browser.new_page(**page_options)
         self._page.goto(
             page_url(self.config, self.center), wait_until="networkidle", timeout=60_000
         )
