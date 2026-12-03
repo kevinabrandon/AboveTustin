@@ -59,9 +59,10 @@ info_panel = false
 # mostly European coverage), "planespotters" (planespotters.net, worldwide
 # coverage, needs operator_contact) or "none".
 photo_source = "planespotting"
-# planespotters.net asks automated clients to identify themselves with a contact
-# URL or email in the User-Agent. It is sent with every photo lookup, so it has
-# to be yours, not this project's.
+# planespotters.net asks automated clients to say who runs them: a URL or email
+# for you, the operator, sent in the User-Agent with every photo lookup. It is
+# not the photographer's credit (that comes back with each photo and is drawn
+# under it), and it must be yours, not this project's.
 # operator_contact = "https://example.org/about-my-bot"
 # With the panel on, wait up to this long for the aircraft photo to load before
 # taking the screenshot; it goes ahead without the photo when the site is slow.

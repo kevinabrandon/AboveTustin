@@ -148,7 +148,7 @@ def parse(text: str) -> Config:
     ):
         raise ConfigError(
             '[render] photo_source = "planespotters" needs operator_contact: planespotters.net '
-            "requires a contact URL or email in the User-Agent of every lookup"
+            "requires a URL or email for whoever runs the bot in the User-Agent of every lookup"
         )
 
     return Config(
