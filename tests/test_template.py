@@ -73,8 +73,21 @@ class TestVariables:
         assert v["owner_raw"] == "REACH AIR MEDICAL SERVICES LLC"
         assert (v["year"], v["category"]) == ("2016", "helicopter")
         bare = template.variables(SIGHTING, PACIFIC)
-        keys = ("desc", "desc_raw", "owner", "owner_raw", "year", "category", "airline")
+        keys = ("desc_raw", "owner", "owner_raw", "year", "category", "airline")
         assert {bare[k] for k in keys} == {"?"}
+        assert bare["desc"] == "CRJ2"  # no long name: the type designator stands in
+
+    def test_desc_falls_back_to_the_type_then_unknown(self):
+        no_type = replace(SIGHTING, closest=replace(CLOSEST, aircraft_type=None))
+        assert template.variables(no_type, PACIFIC)["desc"] == "?"
+        assert template.variables(no_type, PACIFIC)["type"] == "?"
+
+    @pytest.mark.parametrize(
+        ("word", "code"),
+        [("helicopter", "A7"), ("Helicopter", "A7"), ("a7", "A7"), ("heavy", "A5"), ("boat", None)],
+    )
+    def test_category_code(self, word, code):
+        assert template.category_code(word) == code
 
     def test_operator_prefers_the_airline_to_the_owner(self):
         leased = replace(CLOSEST, owner="UMB BANK NA TRUSTEE")
@@ -221,6 +234,43 @@ class TestRules:
         mil = replace(SIGHTING, closest=replace(CLOSEST, db_flags=1))
         assert Rule(military=True).matches(mil, self.LOCAL)
         assert not Rule(military=False).matches(mil, self.LOCAL)
+
+    def test_type_category_and_substrings(self):
+        heli = replace(
+            CLOSEST,
+            aircraft_type="EC35",
+            description="AIRBUS HELICOPTERS EC-135/635",
+            owner="REACH AIR MEDICAL SERVICES LLC",
+            year=2016,
+            category="A7",
+            db_flags=2,
+        )
+        s = replace(SIGHTING, closest=heli, operator=None)
+        local = self.LOCAL
+        assert Rule(aircraft_types=frozenset({"EC35", "C172"})).matches(s, local)
+        assert not Rule(aircraft_types=frozenset({"C172"})).matches(s, local)
+        assert Rule(categories=frozenset({"A7"})).matches(s, local)
+        assert not Rule(categories=frozenset({"A1"})).matches(s, local)
+        assert Rule(desc_contains=("helicopter",)).matches(s, local)
+        assert not Rule(desc_contains=("cessna",)).matches(s, local)
+        assert Rule(operator_contains=("mercy air", "reach air")).matches(s, local)
+        assert not Rule(operator_contains=("fedex",)).matches(s, local)
+        # The airline counts as the operator too.
+        flown = replace(s, operator="Horizon Air")
+        assert Rule(operator_contains=("horizon",)).matches(flown, local)
+        assert Rule(interesting=True).matches(s, local)
+        assert not Rule(interesting=True).matches(SIGHTING, local)
+        assert Rule(desc_known=True, year_known=True).matches(s, local)
+        assert Rule(desc_known=False, year_known=False).matches(SIGHTING, local)
+        assert Rule(year_min=2010, year_max=2020).matches(s, local)
+        assert not Rule(year_max=1979).matches(s, local)
+        assert not Rule(year_max=1979).matches(SIGHTING, local)  # unknown year fails a range
+        # Unknown fields fail substring and set conditions, like any missing value.
+        assert not Rule(desc_contains=("x",)).matches(SIGHTING, local)
+        assert not Rule(aircraft_types=frozenset({"CRJ2"})).matches(
+            replace(SIGHTING, closest=replace(CLOSEST, aircraft_type=None)), local
+        )
+        assert Rule(aircraft_types=frozenset({"CRJ2"})).matches(SIGHTING, local)
 
     def test_route_known(self):
         assert self.match(route_known=False)

@@ -120,10 +120,13 @@ hashtags = ["#ADSB", "#readsb"]
 # distance_min/max, speed_min/max, vertical_rate_min/max (strings with units),
 # elevation_min_deg/max_deg, heading_min_deg/max_deg (may wrap through north),
 # hours ("23:00-07:00", may cross midnight), weekdays (["sat", "sun"]),
-# anonymous, on_ground, military and route_known (true/false), origin and
-# destination (lists of airport codes, ICAO or IATA). A rule with skip = true
-# instead posts nothing for a matching sighting; it is still logged.
-# These are v1's hashtags.
+# anonymous, on_ground, military, interesting, desc_known, year_known and
+# route_known (true/false), origin and destination (lists of airport codes,
+# ICAO or IATA), type (ICAO type designators), category (A7 or helicopter,
+# light, large, heavy, glider, ...), desc_contains and operator_contains
+# (case-insensitive substrings of the long type name, or of the airline or
+# owner), year_min and year_max. A rule with skip = true instead posts nothing
+# for a matching sighting; it is still logged. These are v1's hashtags.
 [[post.rules]]
 tag = "#AfterHours"
 hours = "23:00-07:00"
@@ -191,6 +194,36 @@ military = false
 [[post.rules]]
 tag = "#Military"
 military = true
+
+# What the aircraft is, from readsb's database and the emitter category.
+[[post.rules]]
+tag = "#Helicopter"
+category = ["helicopter"]
+
+[[post.rules]]
+tag = "#AirAmbulance"
+operator_contains = ["air medical", "air ambulance", "mercy air", "reach air", "lifeflight"]
+
+[[post.rules]]
+tag = "#Vintage"
+year_max = 1979
+
+[[post.rules]]
+# readsb's database marks some airframes as interesting: government, test, celebrity.
+tag = "#Interesting"
+interesting = true
+
+[[post.rules]]
+# The database has no long name for some airframes; ${desc} then shows the type
+# designator, and a shorter template avoids a "(?, ?)" parenthetical. Rules are
+# in order and the first template wins, so the special cases come first.
+desc_known = false
+template = "#${flight} ${type} (${operator}) : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
+
+[[post.rules]]
+# Foreign-registered airframes have no year in the database.
+year_known = false
+template = "#${flight} ${route}, ${desc} (${operator}) : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
 
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.

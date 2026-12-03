@@ -56,10 +56,26 @@ def test_example_file_parses():
         "#ComeBackSoon",
         None,
         "#Military",
+        "#Helicopter",
+        "#AirAmbulance",
+        "#Vintage",
+        "#Interesting",
+        None,
+        None,
     ]
     assert cfg.post.rules[11].skip is True and cfg.post.rules[11].military is False
     assert cfg.post.rules[11].altitude_min_m == pytest.approx(7620.0)
     assert cfg.post.rules[12].military is True and cfg.post.rules[12].skip is False
+    assert cfg.post.rules[13].categories == frozenset({"A7"})
+    assert "reach air" in cfg.post.rules[14].operator_contains
+    assert cfg.post.rules[15].year_max == 1979
+    assert cfg.post.rules[16].interesting is True
+    assert cfg.post.rules[17].desc_known is False and "${type}" in (
+        cfg.post.rules[17].template or ""
+    )
+    assert cfg.post.rules[18].year_known is False and "${year}" not in (
+        cfg.post.rules[18].template or ""
+    )
     assert cfg.post.rules[7].route_known is True and "${route}" in (
         cfg.post.rules[7].template or ""
     )
@@ -181,6 +197,36 @@ class TestRoutesSection:
     def test_rule_airports_must_be_codes(self, value):
         with pytest.raises(config.ConfigError, match="origin must be a list of airport codes"):
             config.parse(MINIMAL + f'[[post.rules]]\ntag = "#x"\norigin = {value}\n')
+
+    def test_rule_field_conditions(self):
+        cfg = config.parse(
+            MINIMAL
+            + '[[post.rules]]\ntag = "#x"\ntype = ["ec35", " C172 "]\n'
+            + 'category = ["Helicopter", "a1"]\ndesc_contains = ["Cessna"]\n'
+            + 'operator_contains = ["FedEx", "federal express"]\nyear_min = 1950\nyear_max = 1979\n'
+            + "interesting = false\ndesc_known = true\nyear_known = true\n"
+        )
+        rule = cfg.post.rules[0]
+        assert rule.aircraft_types == frozenset({"EC35", "C172"})
+        assert rule.categories == frozenset({"A7", "A1"})
+        assert rule.desc_contains == ("Cessna",)
+        assert rule.operator_contains == ("FedEx", "federal express")
+        assert (rule.year_min, rule.year_max) == (1950, 1979)
+        assert (rule.interesting, rule.desc_known, rule.year_known) == (False, True, True)
+
+    @pytest.mark.parametrize(
+        ("line", "message"),
+        [
+            ('category = ["boat"]', "category: unknown boat"),
+            ("type = []", "type must list at least one value"),
+            ('type = "EC35"', "type must be a list of strings"),
+            ('year_max = "1979"', "year_max must be a whole number"),
+            ("interesting = 1", "interesting must be true or false"),
+        ],
+    )
+    def test_rule_field_conditions_rejected(self, line, message):
+        with pytest.raises(config.ConfigError, match=message):
+            config.parse(MINIMAL + f'[[post.rules]]\ntag = "#x"\n{line}\n')
 
     def test_rule_route_known_is_a_flag(self):
         cfg = config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = false\n')

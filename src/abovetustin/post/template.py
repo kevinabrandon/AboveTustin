@@ -30,7 +30,7 @@ VARIABLES = {
     "icao": "the 24-bit address, upper case",
     "registration": "registration, if known",
     "type": "ICAO type designator, if known",
-    "desc": "long type name, tidied: Boeing 737-800, if known",
+    "desc": "long type name, tidied: Boeing 737-800; the type designator when the name is unknown",
     "desc_raw": "long type name as readsb spells it: BOEING 737-800",
     "owner": "registered owner, tidied: Southwest Airlines, if known",
     "owner_raw": "owner as readsb spells it: SOUTHWEST AIRLINES CO",
@@ -140,6 +140,20 @@ class Rule:
     on_ground: bool | None = None
     #: Needs readsb's aircraft database; see :attr:`Aircraft.military`.
     military: bool | None = None
+    interesting: bool | None = None
+    #: Whether readsb's database had a long type name, or a year, for the aircraft.
+    desc_known: bool | None = None
+    year_known: bool | None = None
+    #: ICAO type designators (``EC35``, ``C172``), upper case; one must match.
+    aircraft_types: frozenset[str] = frozenset()
+    #: Emitter category codes (``A7``), upper case; one must match.
+    categories: frozenset[str] = frozenset()
+    #: Case-insensitive substrings; one must occur in the long type name, or
+    #: in the airline or owner.
+    desc_contains: tuple[str, ...] = ()
+    operator_contains: tuple[str, ...] = ()
+    year_min: int | None = None
+    year_max: int | None = None
     #: Whether the callsign's route was found.
     route_known: bool | None = None
     #: Airport codes, ICAO or IATA; the flight's origin (destination) must be one of them.
@@ -164,6 +178,16 @@ class Rule:
             self.anonymous is None or a.is_anonymous == self.anonymous,
             self.on_ground is None or a.on_ground == self.on_ground,
             self.military is None or a.military == self.military,
+            self.interesting is None or a.interesting == self.interesting,
+            self.desc_known is None or (a.description is not None) == self.desc_known,
+            self.year_known is None or (a.year is not None) == self.year_known,
+            not self.aircraft_types or (a.aircraft_type or "").upper() in self.aircraft_types,
+            not self.categories or (a.category or "").upper() in self.categories,
+            _contains_any(a.description, self.desc_contains),
+            _contains_any(
+                " | ".join(filter(None, (sighting.operator, a.owner))), self.operator_contains
+            ),
+            _within(a.year, self.year_min, self.year_max),
             self.route_known is None or (sighting.route is not None) == self.route_known,
             _airport_in(None if sighting.route is None else sighting.route.origin, self.origin),
             _airport_in(
@@ -206,7 +230,7 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "icao": a.hex.upper(),
         "registration": a.registration or UNKNOWN,
         "type": a.aircraft_type or UNKNOWN,
-        "desc": tidy_description(a.description) or UNKNOWN,
+        "desc": tidy_description(a.description) or a.aircraft_type or UNKNOWN,
         "desc_raw": a.description or UNKNOWN,
         "owner": tidy_owner(a.owner) or UNKNOWN,
         "owner_raw": a.owner or UNKNOWN,
@@ -291,6 +315,26 @@ def _heading_within(value_deg: float | None, low_deg: float | None, high_deg: fl
     if low_deg <= high_deg:
         return low_deg <= value_deg <= high_deg
     return value_deg >= low_deg or value_deg <= high_deg  # wraps through north
+
+
+def category_code(word: str) -> str | None:
+    """``helicopter`` or ``a7`` to ``A7``; None for anything else."""
+    word = word.strip()
+    if word.upper() in CATEGORIES:
+        return word.upper()
+    for code, name in CATEGORIES.items():
+        if name == word.lower():
+            return code
+    return None
+
+
+def _contains_any(text: str | None, needles: tuple[str, ...]) -> bool:
+    if not needles:
+        return True
+    if not text:
+        return False
+    haystack = text.lower()
+    return any(needle.lower() in haystack for needle in needles)
 
 
 def _airport_in(airport: Airport | None, codes: frozenset[str]) -> bool:
