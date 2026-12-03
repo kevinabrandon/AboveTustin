@@ -20,7 +20,7 @@ from string import Template
 
 from abovetustin import geomath, units
 from abovetustin.post.names import tidy_description, tidy_owner
-from abovetustin.route import Airport
+from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 from abovetustin.units import Magnitude
 
@@ -56,11 +56,12 @@ VARIABLES = {
     "rssi": "signal strength at closest approach, dB",
     "time": "local time at closest approach, HH:MM:SS",
     "date": "local date at closest approach, YYYY-MM-DD",
-    "route": "the route's airport codes, e.g. SMF-SNA, if known",
-    "origin": "where the flight started, as an IATA code (else ICAO), if known",
+    "route": "the leg being flown, as airport codes, e.g. LAX-SFO, if known",
+    "route_full": "every stop on the route, e.g. OMA-DEN-LAX-SFO, if known",
+    "origin": "where this leg started, as an IATA code (else ICAO), if known",
     "origin_icao": "the origin's ICAO code, if known",
     "origin_city": "the city the origin airport serves, if known",
-    "dest": "where the flight is going, as an IATA code (else ICAO), if known",
+    "dest": "where this leg is going, as an IATA code (else ICAO), if known",
     "dest_icao": "the destination's ICAO code, if known",
     "dest_city": "the city the destination airport serves, if known",
 }
@@ -162,6 +163,7 @@ class Rule:
 
     def matches(self, sighting: Sighting, local_time: datetime) -> bool:
         a = sighting.closest
+        leg = leg_in_progress(sighting)
         checks = (
             _within(a.altitude_m, self.altitude_min_m, self.altitude_max_m),
             _within(a.distance_m, self.distance_min_m, self.distance_max_m),
@@ -189,10 +191,8 @@ class Rule:
             ),
             _within(a.year, self.year_min, self.year_max),
             self.route_known is None or (sighting.route is not None) == self.route_known,
-            _airport_in(None if sighting.route is None else sighting.route.origin, self.origin),
-            _airport_in(
-                None if sighting.route is None else sighting.route.destination, self.destination
-            ),
+            _airport_in(None if leg is None else leg.origin, self.origin),
+            _airport_in(None if leg is None else leg.destination, self.destination),
         )
         return all(checks)
 
@@ -222,8 +222,9 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         return UNKNOWN if value is None else format(value, fmt)
 
     route = sighting.route
-    origin = None if route is None else route.origin
-    dest = None if route is None else route.destination
+    leg = leg_in_progress(sighting)
+    origin = None if leg is None else leg.origin
+    dest = None if leg is None else leg.destination
 
     return {
         "flight": a.ident,
@@ -256,7 +257,8 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "rssi": num(a.rssi_db, ".1f"),
         "time": local.strftime("%H:%M:%S"),
         "date": local.strftime("%Y-%m-%d"),
-        "route": UNKNOWN if route is None else route.codes,
+        "route": UNKNOWN if leg is None else leg.codes,
+        "route_full": UNKNOWN if route is None else route.codes,
         "origin": UNKNOWN if origin is None else origin.code,
         "origin_icao": UNKNOWN if origin is None else origin.icao,
         "origin_city": UNKNOWN if origin is None or not origin.location else origin.location,
@@ -274,6 +276,15 @@ def skipped_by(sighting: Sighting, config: PostConfig) -> str | None:
         if rule.skip and rule.matches(sighting, local):
             return f"post.rules[{index}]"
     return None
+
+
+def leg_in_progress(sighting: Sighting) -> Route | None:
+    """The leg of the route the aircraft was on at closest approach: a
+    multi-stop route reduced to the two airports it was between."""
+    if sighting.route is None:
+        return None
+    a = sighting.closest
+    return sighting.route.leg_at((a.lat_deg, a.lon_deg))
 
 
 def category_name(code: str | None) -> str:
