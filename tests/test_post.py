@@ -7,6 +7,7 @@ import pytest
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post, jsonl, text
 from abovetustin.post.images import ImageDirectory
+from abovetustin.render import MapImage
 from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
@@ -42,6 +43,8 @@ ROUTE = Route(
     ),
 )
 ROUTED = replace(SIGHTING, route=ROUTE)
+IMAGE = MapImage(b"\x89PNG", "image/png", 1280, 720)
+JPEG = MapImage(b"\xff\xd8", "image/jpeg", 1280, 720)
 
 
 class TestSummary:
@@ -94,7 +97,7 @@ class TestJsonl:
     def test_appends_one_line_per_sighting(self, tmp_path):
         path = tmp_path / "deep" / "sightings.jsonl"
         log = jsonl.JsonlLog(path)
-        log.post(Post(SIGHTING, b"png"))
+        log.post(Post(SIGHTING, IMAGE))
         log.post(Post(replace(SIGHTING, samples=1)))
         lines = path.read_text().splitlines()
         assert len(lines) == 2
@@ -107,13 +110,18 @@ class TestJsonl:
 
 
 class TestImages:
+    def test_name_extension_follows_the_image_type(self):
+        assert Post(SIGHTING, IMAGE).image_name.endswith(".png")
+        assert Post(SIGHTING, JPEG).image_name.endswith(".jpg")
+        assert Post(SIGHTING).image_name.endswith(".png")
+
     def test_name_strips_the_anonymous_marker(self):
         anon = replace(CLOSEST, hex="~f00001")
         assert Post(replace(SIGHTING, closest=anon)).image_name == "20260101T200231Z_f00001.png"
 
     def test_directory_writes_images_and_skips_posts_without(self, tmp_path):
         sink = ImageDirectory(tmp_path / "images")
-        sink.post(Post(SIGHTING, b"\x89PNG"))
+        sink.post(Post(SIGHTING, IMAGE))
         sink.post(Post(replace(SIGHTING, samples=1)))
         files = sorted(p.name for p in (tmp_path / "images").iterdir())
         assert files == ["20260101T200231Z_a1b2c3.png"]
@@ -150,7 +158,7 @@ class TestImages:
     def test_read_yields_sightings_with_image_names(self, tmp_path):
         path = tmp_path / "s.jsonl"
         log = jsonl.JsonlLog(path)
-        log.post(Post(SIGHTING, b"png"))
+        log.post(Post(SIGHTING, IMAGE))
         log.post(Post(replace(SIGHTING, samples=1)))
         path.write_text(path.read_text() + "\n")  # a blank line is tolerated
         out = list(jsonl.read(path))

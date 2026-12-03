@@ -162,6 +162,8 @@ def parse(text: str) -> Config:
                 zoom=render.integer("zoom", 11),
                 width_px=render.integer("width_px", 1280),
                 height_px=render.integer("height_px", 720),
+                image_format=render.choice("image_format", ("jpeg", "png"), "jpeg"),
+                jpeg_quality=render.integer("jpeg_quality", 85),
                 center=render.choice("center", CENTER_MODES, "grid"),
                 grid_deg=render.number("grid_deg", 0.1),
                 show_receiver=render.boolean("show_receiver", False),

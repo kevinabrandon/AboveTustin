@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post, bluesky
 from abovetustin.post.template import PostConfig, Rule
+from abovetustin.render import MapImage
 from abovetustin.tracker import Sighting
 
 T0 = datetime(2026, 1, 2, 4, 2, 31, tzinfo=UTC)
@@ -30,6 +31,7 @@ CLOSEST = Aircraft(
     observed_at=T0,
 )
 SIGHTING = Sighting(CLOSEST, T0 - timedelta(seconds=12), T0 + timedelta(seconds=9), 22)
+IMAGE = MapImage(b"\x89PNG", "image/png", 1280, 720)
 POST_CONFIG = PostConfig(
     template="${flight}: ${dist_mi} mi away at ${alt_ft} ft, ${time}",
     hashtags=("#ADSB",),
@@ -67,8 +69,11 @@ class FakeClient:
 
         return Profile()
 
-    def send_image(self, text, image, image_alt):
-        self.calls.append(("send_image", text.build_text(), image, image_alt))
+    def send_image(self, text, image, image_alt, image_aspect_ratio=None):
+        ratio = (
+            (image_aspect_ratio.width, image_aspect_ratio.height) if image_aspect_ratio else None
+        )
+        self.calls.append(("send_image", text.build_text(), image, image_alt, ratio))
 
     def send_post(self, text):
         self.calls.append(("send_post", text.build_text()))
@@ -95,9 +100,10 @@ def test_login_uses_handle_and_app_password():
 
 def test_post_with_image_attaches_it_with_summary_alt_text():
     poster, clients = make_poster()
-    poster.post(Post(SIGHTING, b"\x89PNG"))
-    kind, text, image, alt = clients[0].calls[-1]
+    poster.post(Post(SIGHTING, IMAGE))
+    kind, text, image, alt, ratio = clients[0].calls[-1]
     assert kind == "send_image"
+    assert ratio == (1280, 720)
     assert text == "SKW4530: 0.2 mi away at 1600 ft, 20:02:31 #ProbablyLanding #ADSB"
     assert image == b"\x89PNG"
     assert alt.startswith("SKW4530: 0.2 mi away at 1,600 ft, 59.7° above the horizon")

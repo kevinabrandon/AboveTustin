@@ -48,6 +48,7 @@ from urllib.parse import urlencode
 
 from abovetustin import units
 from abovetustin.geomath import LatLonDeg
+from abovetustin.render import MapImage
 
 log = logging.getLogger(__name__)
 
@@ -121,6 +122,10 @@ class RenderConfig:
     zoom: int = 11
     width_px: int = 1280
     height_px: int = 720
+    #: "jpeg" or "png". Bluesky's limit is 1,000,000 bytes per image and a
+    #: 1280x720 PNG of the map is over it; a JPEG is a fifth of the size.
+    image_format: str = "jpeg"
+    jpeg_quality: int = 85
     #: One of CENTER_MODES; see the module docstring.
     center: str = "grid"
     grid_deg: float = 0.1
@@ -270,8 +275,8 @@ class Tar1090Renderer:
                 self._browser.close()
             self._open()
 
-    def render(self, hex_code: str, position: LatLonDeg) -> bytes:
-        """PNG of the map with ``hex_code`` selected and its trail shown,
+    def render(self, hex_code: str, position: LatLonDeg) -> MapImage:
+        """Image of the map with ``hex_code`` selected and its trail shown,
         framed per ``config.center``. ``position`` is the aircraft's
         closest-approach position."""
         if self._page is None:
@@ -281,13 +286,21 @@ class Tar1090Renderer:
                 raise RenderError(f"{hex_code} is not on the map")
             self._frame(hex_code, position)
             self._page.wait_for_timeout(1500)
-            png = self._page.screenshot(type="png")
+            if self.config.image_format == "jpeg":
+                data = self._page.screenshot(type="jpeg", quality=self.config.jpeg_quality)
+            else:
+                data = self._page.screenshot(type="png")
             self._page.evaluate(_DESELECT_JS)
         except RenderError:
             raise
         except Exception as exc:  # Playwright errors: browser gone, page crashed
             raise RenderError(f"browser failure: {exc}") from exc
-        return png
+        return MapImage(
+            data,
+            f"image/{self.config.image_format}",
+            self.config.width_px,
+            self.config.height_px,
+        )
 
     def _frame(self, hex_code: str, position: LatLonDeg) -> None:
         assert self._page is not None
