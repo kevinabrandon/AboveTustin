@@ -26,7 +26,7 @@ from abovetustin.post.template import (
     category_code,
     validate_template,
 )
-from abovetustin.render.tar1090 import CENTER_MODES, RenderConfig
+from abovetustin.render.tar1090 import CENTER_MODES, PHOTO_SOURCES, RenderConfig
 from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
 from abovetustin.source.airlines import AirlineConfig
@@ -142,6 +142,15 @@ def parse(text: str) -> Config:
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
 
+    if (
+        render.string("photo_source", "planespotting") == "planespotters"
+        and not render.string("operator_contact", "").strip()
+    ):
+        raise ConfigError(
+            '[render] photo_source = "planespotters" needs operator_contact: planespotters.net '
+            "requires a URL or email for whoever runs the bot in the User-Agent of every lookup"
+        )
+
     return Config(
         receiver=(receiver.number("latitude_deg"), receiver.number("longitude_deg")),
         source=SourceConfig(
@@ -170,6 +179,8 @@ def parse(text: str) -> Config:
                 info_panel=render.boolean("info_panel", False),
                 labels_selected_only=render.boolean("labels_selected_only", False),
                 photo_wait_s=render.quantity("photo_wait", "s", "8 s"),
+                photo_source=render.choice("photo_source", PHOTO_SOURCES, "planespotting"),
+                operator_contact=render.string("operator_contact", ""),
                 ring_distances_m=tuple(
                     render.quantities("ring_distances", "m", ["1 mi", "2 mi", "5 mi"])
                 ),
