@@ -77,17 +77,11 @@ class TestPageUrl:
                 (33.7, -117.8),
             )
 
-        assert "planespottersAPI%2C1%2CplanespottingAPI%2C0" in url("planespotters")
+        # planespotters.net photos are fetched by the bot, so the page's own
+        # lookup stays off whatever the source.
+        assert "planespottersAPI%2C0%2CplanespottingAPI%2C0" in url("planespotters")
         assert "planespottersAPI%2C0%2CplanespottingAPI%2C1" in url("planespotting")
         assert "planespottersAPI%2C0%2CplanespottingAPI%2C0" in url("none")
-
-    def test_user_agent_suffix(self):
-        assert tar1090.user_agent_suffix(tar1090.RenderConfig(url=CONFIG.url)) == ""
-        with_url = tar1090.RenderConfig(url=CONFIG.url, operator_contact="https://x.org/bot")
-        assert tar1090.user_agent_suffix(with_url).startswith("abovetustin/")
-        assert tar1090.user_agent_suffix(with_url).endswith(" (+https://x.org/bot)")
-        with_mail = tar1090.RenderConfig(url=CONFIG.url, operator_contact=" bot@x.org ")
-        assert tar1090.user_agent_suffix(with_mail).endswith(" (bot@x.org)")
 
     def test_toggles(self):
         config = tar1090.RenderConfig(
@@ -192,6 +186,42 @@ class TestFraming:
             image = r.render("a1b2c3", self.POSITION)
         assert image.data == b"\xff\xd8-fake"
         assert "photo for a1b2c3 did not load within 2 s" in caplog.text
+
+    def test_planespotters_photo_is_seeded_into_the_page(self):
+        from abovetustin.source.photos import Photo
+
+        r, page = renderer_with_fake_page(
+            center="grid", info_panel=True, photo_source="planespotters"
+        )
+        photo = Photo(b"\xff\xd8", "image/jpeg", "https://p.example/1", "Someone")
+        r.render("a1b2c3", self.POSITION, photo)
+        seeds = [arg for script, arg in page.calls if script == tar1090._SEED_PHOTO_JS]
+        assert seeds == [
+            [
+                [
+                    {
+                        "thumbnail": {"src": "data:image/jpeg;base64,/9g="},
+                        "link": "https://p.example/1",
+                        "photographer": "Someone",
+                    }
+                ]
+            ]
+        ]
+        scripts = [script for script, _ in page.calls if script != "wait_for_function"]
+        assert scripts[-2:] == [tar1090._DESELECT_JS, tar1090._RESET_PHOTO_JS]
+
+    def test_planespotters_without_a_photo_seeds_an_empty_answer(self):
+        r, page = renderer_with_fake_page(
+            center="grid", info_panel=True, photo_source="planespotters"
+        )
+        r.render("a1b2c3", self.POSITION, None)
+        assert (tar1090._SEED_PHOTO_JS, [[]]) in page.calls
+
+    def test_other_sources_do_not_seed(self):
+        for source in ("planespotting", "none"):
+            r, page = renderer_with_fake_page(center="grid", info_panel=True, photo_source=source)
+            r.render("a1b2c3", self.POSITION)
+            assert not any(s == tar1090._SEED_PHOTO_JS for s, _ in page.calls)
 
     def test_png_when_asked(self):
         r, page = renderer_with_fake_page(image_format="png", width_px=800, height_px=800)

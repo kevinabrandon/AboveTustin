@@ -55,9 +55,10 @@ show_receiver = false
 # Keep tar1090's selected-aircraft panel in the image: registration, type,
 # route, its distance from the receiver, and a photo of the aircraft.
 info_panel = false
-# Where the photo comes from: "planespotting" (planespotting.be, no setup,
-# mostly European coverage), "planespotters" (planespotters.net, worldwide
-# coverage, needs operator_contact) or "none".
+# Where the photo comes from: "planespotting" (planespotting.be, fetched by
+# tar1090, no setup, mostly European coverage), "planespotters"
+# (planespotters.net, worldwide coverage; the bot fetches it and needs
+# operator_contact) or "none".
 photo_source = "planespotting"
 # planespotters.net asks automated clients to say who runs them: a URL or email
 # for you, the operator, sent in the User-Agent with every photo lookup. It is
