@@ -19,7 +19,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from abovetustin import units
 from abovetustin.geomath import LatLonDeg
 from abovetustin.post.bluesky import BlueskyConfig
-from abovetustin.post.template import PostConfig, Rule, TemplateError, validate_template
+from abovetustin.post.template import (
+    PostConfig,
+    Rule,
+    TemplateError,
+    category_code,
+    validate_template,
+)
 from abovetustin.render.tar1090 import CENTER_MODES, RenderConfig
 from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
@@ -51,11 +57,29 @@ _RULE_QUANTITIES = {
     "vertical_rate_max": ("m/s", "vertical_rate_max_m_per_s"),
 }
 _RULE_ANGLES = ("elevation_min_deg", "elevation_max_deg", "heading_min_deg", "heading_max_deg")
-_RULE_FLAGS = ("anonymous", "on_ground", "military", "route_known")
+_RULE_FLAGS = (
+    "anonymous",
+    "on_ground",
+    "military",
+    "interesting",
+    "desc_known",
+    "year_known",
+    "route_known",
+)
 _RULE_AIRPORTS = ("origin", "destination")
+#: List-of-strings keys and the Rule field each fills.
+_RULE_LISTS = {
+    "type": "aircraft_types",
+    "category": "categories",
+    "desc_contains": "desc_contains",
+    "operator_contains": "operator_contains",
+}
+_RULE_YEARS = ("year_min", "year_max")
 _RULE_KEYS = (
     {"tag", "template", "skip", "hours", "weekdays"}
     | set(_RULE_AIRPORTS)
+    | set(_RULE_LISTS)
+    | set(_RULE_YEARS)
     | set(_RULE_QUANTITIES)
     | set(_RULE_ANGLES)
     | set(_RULE_FLAGS)
@@ -220,6 +244,27 @@ def _rule(post: _Section, index: int, raw: Any) -> Rule:
     for key in _RULE_FLAGS:
         if key in section.table:
             fields[key] = section.boolean(key, False)
+    for key in _RULE_YEARS:
+        if key in section.table:
+            fields[key] = section.integer(key)
+    for key, field in _RULE_LISTS.items():
+        if key in section.table:
+            values = [v.strip() for v in section.strings(key) if v.strip()]
+            if not values:
+                raise ConfigError(f"[{section.name}] {key} must list at least one value")
+            if key == "type":
+                fields[field] = frozenset(v.upper() for v in values)
+            elif key == "category":
+                codes = [category_code(v) for v in values]
+                if None in codes:
+                    bad = [v for v, c in zip(values, codes, strict=True) if c is None]
+                    raise ConfigError(
+                        f"[{section.name}] category: unknown {', '.join(bad)}; use a code like A7 "
+                        "or a word like helicopter"
+                    )
+                fields[field] = frozenset(c for c in codes if c is not None)
+            else:
+                fields[field] = tuple(values)
     for key in _RULE_AIRPORTS:
         if key in section.table:
             codes = section.table[key]
