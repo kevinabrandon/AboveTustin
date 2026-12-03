@@ -2,10 +2,12 @@
 home-automation hub, a script.
 
 A webhook is a URL template. ``${text}`` in it is the webhook's own
-rendered template, URL-encoded; any post variable may appear as well. It
-fires for sightings that are being posted, optionally only those that
-matched certain rules' tags and only within certain hours, so a clock on
-the wall can announce the helicopter and not the two hundred airliners.
+rendered template, URL-encoded; any post variable may appear as well. The
+webhook may carry rules of its own that swap in another template when
+their conditions hold, as the post rules do for the post. It fires for
+sightings that are being posted, optionally only those that matched
+certain rules' tags and only within certain hours, so a clock on the wall
+can announce the helicopter and not the two hundred airliners.
 
 The receiver may take its time (a scrolling display answers when the
 scroll is done), and the poll loop runs every second, so each webhook
@@ -29,6 +31,7 @@ from abovetustin import __version__
 from abovetustin.post import Post
 from abovetustin.post.template import (
     PostConfig,
+    Rule,
     hours_within,
     matched_tags,
     variables,
@@ -50,6 +53,9 @@ class WebhookConfig:
     url: str
     #: What ``${text}`` renders; None means the post template.
     template: str | None = None
+    #: Rules with a template of their own: the first whose conditions hold
+    #: replaces ``template`` for that sighting (say the route, when it is known).
+    rules: tuple[Rule, ...] = ()
     #: Fire only when a matched rule carries one of these tags; empty means always.
     only_tagged: frozenset[str] = frozenset()
     #: Local-time window, as for rules; None means always.
@@ -63,9 +69,16 @@ Send = Callable[[str, str, float], int]
 
 
 def render_url(webhook: WebhookConfig, post: Post, config: PostConfig) -> str:
-    """The URL to call for ``post``, every variable URL-encoded."""
+    """The URL to call for ``post``, every variable URL-encoded. The text comes
+    from the first of the webhook's rules that holds, else its template, else
+    the post template."""
     values = variables(post.sighting, config.tz)
-    text = Template(webhook.template or config.template).substitute(values)
+    local = post.sighting.closest.observed_at.astimezone(config.tz)
+    template = next(
+        (r.template for r in webhook.rules if r.template and r.matches(post.sighting, local)),
+        webhook.template or config.template,
+    )
+    text = Template(template).substitute(values)
     encoded = {key: quote(value, safe="") for key, value in values.items()}
     encoded["text"] = quote(text, safe="")
     return Template(webhook.url).substitute(encoded)

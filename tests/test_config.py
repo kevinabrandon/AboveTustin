@@ -178,10 +178,34 @@ class TestWebhooks:
     def test_none_by_default(self):
         assert config.parse(MINIMAL).webhooks == ()
 
+    def test_rules_with_templates(self):
+        cfg = config.parse(
+            MINIMAL
+            + '[[post.webhooks]]\nurl = "http://d.example/?t=${text}"\ntemplate = "${flight}"\n'
+            + '[[post.webhooks.rules]]\nroute_known = true\ntemplate = "${flight} ${route}"\n'
+            + '[[post.webhooks.rules]]\naltitude_max = "1000 ft"\ntemplate = "low ${flight}"\n'
+        )
+        (hook,) = cfg.webhooks
+        assert [r.template for r in hook.rules] == ["${flight} ${route}", "low ${flight}"]
+        assert hook.rules[0].route_known is True
+        assert hook.rules[1].altitude_max_m == pytest.approx(304.8)
+
     @pytest.mark.parametrize(
         ("body", "message"),
         [
             ('name = "x"', r"\[post.webhooks\[0\]\] is missing url"),
+            (
+                'url = "http://x/?t=${text}"\n[[post.webhooks.rules]]\ntag = "#Low"',
+                r"\[post.webhooks\[0\].rules\[0\]\] a webhook rule chooses the text",
+            ),
+            (
+                'url = "http://x/?t=${text}"\n[[post.webhooks.rules]]\nskip = true',
+                r"\[post.webhooks\[0\].rules\[0\]\] a webhook rule chooses the text",
+            ),
+            (
+                'url = "http://x/?t=${text}"\n[[post.webhooks.rules]]\ntemplate = "${nope}"',
+                r"\[post.webhooks\[0\].rules\[0\]\] template: unknown template variable",
+            ),
             ('url = "http://x/?t=${txt}"', "url: unknown variable\(s\): txt"),
             ('url = "http://x/?t=${"', "url: malformed template"),
             (

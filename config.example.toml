@@ -255,6 +255,13 @@ template = "#${flight} ${route}, ${desc} (${operator}) : ${dist_mi} mi away @ ${
 # hours = "08:00-22:00"
 # method = "POST"
 # timeout = "30 s"
+#
+# A webhook may have rules of its own, with the same conditions as
+# [[post.rules]], each with a template: the first that holds supplies ${text}
+# instead of the webhook's template. Say the route when it is known:
+# [[post.webhooks.rules]]
+# route_known = true
+# template = "${flight} ${route} ${type} ${alt_ft}ft ${heading}"
 
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.

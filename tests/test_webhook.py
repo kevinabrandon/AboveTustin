@@ -7,6 +7,7 @@ from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post, webhook
 from abovetustin.post.template import PostConfig, Rule
 from abovetustin.post.webhook import WebhookConfig, WebhookPoster
+from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -60,6 +61,28 @@ class TestRenderUrl:
         plain = replace(CLOCK, template=None)
         url = webhook.render_url(plain, Post(SIGHTING), POST_CONFIG)
         assert url.startswith("http://display.example/show?text=%23SKW4530%20%3A%200.2%20mi%20away")
+
+    def test_rules_choose_the_text_when_they_hold(self):
+        with_route = replace(
+            CLOCK,
+            template="${flight} ${alt_ft}ft",
+            rules=(
+                Rule(altitude_max_m=100.0, template="low ${flight}"),  # does not hold: 1,600 ft
+                Rule(route_known=True, template="${flight} ${route} ${alt_ft}ft"),
+            ),
+        )
+        route = Route(
+            "SKW4530",
+            (
+                Airport("KSMF", "SMF", "Sacramento", "Sacramento", 38.6954, -121.591),
+                Airport("KSNA", "SNA", "John Wayne", "Santa Ana", 33.6757, -117.868),
+            ),
+        )
+        url = webhook.render_url(with_route, Post(replace(SIGHTING, route=route)), POST_CONFIG)
+        assert url.startswith("http://display.example/show?text=SKW4530%20SMF-SNA%201600ft&")
+        # no rule holds: the webhook's own template
+        url = webhook.render_url(with_route, Post(SIGHTING), POST_CONFIG)
+        assert url.startswith("http://display.example/show?text=SKW4530%201600ft&")
 
     def test_post_variables_in_the_url_and_unknowns(self):
         hook = WebhookConfig(

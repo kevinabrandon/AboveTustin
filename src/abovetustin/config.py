@@ -240,9 +240,9 @@ def parse(text: str) -> Config:
     )
 
 
-def _rule(post: _Section, index: int, raw: Any) -> Rule:
+def _rule(post: _Section, index: int, raw: Any, name: str | None = None) -> Rule:
     section = _Section({"rule": raw}, "rule")
-    section.name = f"post.rules[{index}]"
+    section.name = name or f"post.rules[{index}]"
     unknown = sorted(set(section.table) - _RULE_KEYS)
     if unknown:
         raise ConfigError(f"[{section.name}] unknown key(s): {', '.join(unknown)}")
@@ -311,7 +311,7 @@ def _rule(post: _Section, index: int, raw: Any) -> Rule:
     return Rule(**fields)
 
 
-_WEBHOOK_KEYS = {"name", "url", "template", "only_tagged", "hours", "method", "timeout"}
+_WEBHOOK_KEYS = {"name", "url", "template", "rules", "only_tagged", "hours", "method", "timeout"}
 
 
 def _webhook(post: _Section, index: int, raw: Any, rules: tuple[Rule, ...]) -> WebhookConfig:
@@ -338,6 +338,18 @@ def _webhook(post: _Section, index: int, raw: Any, rules: tuple[Rule, ...]) -> W
     }
     if "template" in section.table:
         fields["template"] = section.template("template")
+    if "rules" in section.table:
+        webhook_rules = []
+        for i, raw_rule in enumerate(section.tables("rules")):
+            rule_name = f"{section.name}.rules[{i}]"
+            rule = _rule(post, i, raw_rule, name=rule_name)
+            if rule.skip or rule.tag is not None or rule.template is None:
+                raise ConfigError(
+                    f"[{rule_name}] a webhook rule chooses the text, so it needs a template and "
+                    "takes no tag or skip"
+                )
+            webhook_rules.append(rule)
+        fields["rules"] = tuple(webhook_rules)
     if "only_tagged" in section.table:
         tags = section.strings("only_tagged")
         known = {rule.tag for rule in rules if rule.tag}
