@@ -152,6 +152,28 @@ def test_enrich_hook_looks_up_route_at_the_aircraft_position_and_the_airline():
     assert main._enrich(None, None)(main.Sighting(flight, T0, T0, 1)).operator is None
 
 
+def test_render_or_none_passes_the_photo_lookup_result():
+    from abovetustin.source.photos import Photo
+
+    class Renderer:
+        calls = []
+
+        def render(self, hex_code, position, photo=None):
+            self.calls.append((hex_code, position, photo))
+            return MapImage(b"x", "image/jpeg", 1, 1)
+
+    class Photos:
+        def lookup(self, hex_code):
+            return Photo(b"p", "image/jpeg", "l", "who") if hex_code == "a1b2c3" else None
+
+    renderer = Renderer()
+    sighting = main.Sighting(aircraft(300.0, 0), T0, T0, 1)
+    assert main._render_or_none(renderer, sighting, Photos()) is not None
+    assert renderer.calls[-1][2] == Photo(b"p", "image/jpeg", "l", "who")
+    main._render_or_none(renderer, sighting, None)
+    assert renderer.calls[-1][2] is None
+
+
 def test_render_result_travels_with_the_post():
     source = FakeSource(snapshots(800.0, None, None))
     seen = []

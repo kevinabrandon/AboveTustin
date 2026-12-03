@@ -21,6 +21,7 @@ from abovetustin.render import MapImage
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
 from abovetustin.source.airlines import AirlineDirectory
+from abovetustin.source.photos import PhotoConfig, PhotoLookup
 from abovetustin.source.routes import RouteLookup
 from abovetustin.tracker import Sighting, Tracker
 
@@ -173,6 +174,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cfg.render is None:
             poll_loop(fetch, tracker, sinks, cfg.source.poll_interval_s, enrich=enrich, skip=skip)
         else:
+            photos = (
+                PhotoLookup(PhotoConfig(contact=cfg.render.operator_contact))
+                if cfg.render.info_panel and cfg.render.photo_source == "planespotters"
+                else None
+            )
             with Tar1090Renderer(cfg.render, cfg.receiver) as renderer:
                 poll_loop(
                     fetch,
@@ -181,7 +187,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cfg.source.poll_interval_s,
                     enrich=enrich,
                     skip=skip,
-                    render=lambda s: _render_or_none(renderer, s),
+                    render=lambda s: _render_or_none(renderer, s, photos),
                     when_idle=renderer.reload_if_stale,
                 )
     except KeyboardInterrupt:
@@ -270,10 +276,13 @@ def _enrich(routes: RouteLookup | None, airlines: AirlineDirectory | None) -> En
     return enrich
 
 
-def _render_or_none(renderer: Tar1090Renderer, sighting: Sighting) -> MapImage | None:
+def _render_or_none(
+    renderer: Tar1090Renderer, sighting: Sighting, photos: PhotoLookup | None = None
+) -> MapImage | None:
     closest = sighting.closest
+    photo = None if photos is None else photos.lookup(closest.hex)
     try:
-        return renderer.render(closest.hex, (closest.lat_deg, closest.lon_deg))
+        return renderer.render(closest.hex, (closest.lat_deg, closest.lon_deg), photo)
     except RenderError as exc:
         log.warning("no image for %s: %s", sighting.closest.ident, exc)
         return None

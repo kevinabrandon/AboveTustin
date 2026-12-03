@@ -13,12 +13,13 @@ panel (which prints the aircraft's distance from the receiver) is
 suppressed; ``show_receiver = true`` puts the marker and rings back, at
 ``ring_distances``, and ``info_panel = true`` lets tar1090 show its
 selected-aircraft panel, with the photo from ``photo_source``:
-planespotting.be needs nothing but has mostly European coverage;
-planespotters.net covers the world but asks automated clients to say who
-runs them, so it requires ``operator_contact``: a URL or email for the
-person operating the bot, sent in the browser's User-Agent with every
-lookup. (The photographer's credit comes back with each photo and tar1090
-draws it under the picture.)
+planespotting.be is fetched by tar1090 itself and needs nothing, but has
+mostly European coverage; planespotters.net covers the world but blocks
+headless browsers at its edge, so the bot fetches those photos
+(``source.photos``) and hands them to tar1090 through :meth:`render`'s
+``photo`` argument. That site asks automated clients to say who runs
+them, hence ``operator_contact``. The photographer's credit comes with
+each photo and tar1090 draws it under the picture.
 
 ``center`` chooses the framing of each image:
 
@@ -49,9 +50,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
-from abovetustin import __version__, units
+from abovetustin import units
 from abovetustin.geomath import LatLonDeg
 from abovetustin.render import MapImage
+from abovetustin.source.photos import Photo
 
 log = logging.getLogger(__name__)
 
@@ -105,6 +107,27 @@ _FIT_TRACK_JS = """([hex, lat, lon, zoom, pad]) => {
     return segs.length;
 }"""
 _DESELECT_JS = "() => deselectAllPlanes()"
+# Hand tar1090 the photo (or the lack of one) for the selected aircraft, in
+# the shape its own planespotters.net lookup would have produced, and switch
+# that lookup on so its refresh ticks take the cached path and draw it. The
+# toggle goes off again in _RESET_PHOTO_JS, so tar1090 never calls out.
+_SEED_PHOTO_JS = """([photos]) => {
+    const p = SelectedPlane;
+    if (!p) return false;
+    planespottersAPI = true;
+    showPictures = true;
+    jQuery('#photo_container').removeClass('hidden');
+    p.psAPIparam = p.registration != null ? 'DB' : 'hex';
+    p.psAPIresponse = {photos: photos};
+    displayPhoto();
+    adjustInfoBlock();
+    return true;
+}"""
+_RESET_PHOTO_JS = """() => {
+    planespottersAPI = false;
+    showPictures = false;
+    jQuery('#photo_container').addClass('hidden');
+}"""
 # True once tar1090 has finished with the selected aircraft's photo: the
 # database entry is in, planespotting.be has answered (a photo or none), and
 # if there is a photo the <img> has loaded. Mirrors refreshPhoto() and
@@ -156,7 +179,8 @@ class RenderConfig:
     #: With the info panel on, how long to wait for the aircraft photo to load
     #: before taking the screenshot without it. 0 does not wait.
     photo_wait_s: float = 8.0
-    #: One of PHOTO_SOURCES.
+    #: One of PHOTO_SOURCES. "planespotters" photos arrive through render()'s
+    #: ``photo`` argument; the page itself is kept from calling out.
     photo_source: str = "planespotting"
     #: How to reach whoever runs this bot, a URL or email; planespotters.net
     #: requires it of automated clients. Not the photographer: that credit
@@ -229,23 +253,25 @@ def _default_toggles(config: RenderConfig) -> dict[str, bool]:
     """Settings-menu toggles the renderer sets before the user's own."""
     toggles: dict[str, bool] = {}
     if config.info_panel:
+        # planespotters.net photos are fetched by the bot and seeded into the
+        # page, so that toggle stays off here and is raised only while drawing.
         toggles.update(
-            planespottersAPI=config.photo_source == "planespotters",
-            planespottingAPI=config.photo_source == "planespotting",
+            planespottersAPI=False, planespottingAPI=config.photo_source == "planespotting"
         )
     return toggles
 
 
-def user_agent_suffix(config: RenderConfig) -> str:
-    """What is appended to the browser's User-Agent when a contact is set:
-    ``abovetustin/2.0 (+https://example.org/bot)``, the form planespotters.net
-    asks for. Empty without a contact."""
-    contact = config.operator_contact.strip()
-    if not contact:
-        return ""
-    if "://" in contact:
-        contact = "+" + contact
-    return f"abovetustin/{__version__} ({contact})"
+def _seed(photo: Photo | None) -> list[dict[str, object]]:
+    """The ``photos`` list tar1090 expects, with the image inlined."""
+    if photo is None:
+        return []
+    return [
+        {
+            "thumbnail": {"src": photo.data_url},
+            "link": photo.link,
+            "photographer": photo.photographer,
+        }
+    ]
 
 
 class Tar1090Renderer:
@@ -289,18 +315,9 @@ class Tar1090Renderer:
         if self.config.browser_channel:
             launch["channel"] = self.config.browser_channel
         self._browser = self._playwright.chromium.launch(**launch)
-        page_options: dict[str, object] = {
-            "viewport": {"width": self.config.width_px, "height": self.config.height_px}
-        }
-        suffix = user_agent_suffix(self.config)
-        if suffix:
-            # Keep the browser's own User-Agent, which map tile servers expect,
-            # and add who we are, which planespotters.net expects.
-            probe = self._browser.new_page()
-            browser_agent = probe.evaluate("navigator.userAgent")
-            probe.close()
-            page_options["user_agent"] = f"{browser_agent} {suffix}"
-        self._page = self._browser.new_page(**page_options)
+        self._page = self._browser.new_page(
+            viewport={"width": self.config.width_px, "height": self.config.height_px}
+        )
         self._page.goto(
             page_url(self.config, self.center), wait_until="networkidle", timeout=60_000
         )
@@ -325,16 +342,19 @@ class Tar1090Renderer:
                 self._browser.close()
             self._open()
 
-    def render(self, hex_code: str, position: LatLonDeg) -> MapImage:
+    def render(self, hex_code: str, position: LatLonDeg, photo: Photo | None = None) -> MapImage:
         """Image of the map with ``hex_code`` selected and its trail shown,
         framed per ``config.center``. ``position`` is the aircraft's
-        closest-approach position."""
+        closest-approach position. With ``photo_source = "planespotters"``,
+        ``photo`` is what the bot fetched for it, None for no photo."""
         if self._page is None:
             raise RenderError("renderer is not open")
         try:
             if not self._page.evaluate(_SELECT_JS, hex_code):
                 raise RenderError(f"{hex_code} is not on the map")
             self._frame(hex_code, position)
+            if self.config.info_panel and self.config.photo_source == "planespotters":
+                self._page.evaluate(_SEED_PHOTO_JS, [_seed(photo)])
             self._page.wait_for_timeout(1500)
             self._wait_for_photo(hex_code)
             if self.config.image_format == "jpeg":
@@ -342,6 +362,8 @@ class Tar1090Renderer:
             else:
                 data = self._page.screenshot(type="png")
             self._page.evaluate(_DESELECT_JS)
+            if self.config.photo_source == "planespotters":
+                self._page.evaluate(_RESET_PHOTO_JS)
         except RenderError:
             raise
         except Exception as exc:  # Playwright errors: browser gone, page crashed
