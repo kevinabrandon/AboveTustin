@@ -38,6 +38,10 @@ url = "http://localhost/tar1090/"
 zoom = 11
 width_px = 1280
 height_px = 720
+# "jpeg" (default) or "png". Bluesky allows 1,000,000 bytes per image, and a
+# 1280x720 PNG of the map is over that; a JPEG at this quality is about 200 KB.
+image_format = "jpeg"
+jpeg_quality = 85
 # How each image is framed:
 #   "grid"      the receiver position snapped to a grid of grid_deg, so that
 #               many posts do not all point at one spot (the default)

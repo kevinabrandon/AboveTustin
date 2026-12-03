@@ -125,8 +125,9 @@ class FakePage:
     def wait_for_timeout(self, ms):
         pass
 
-    def screenshot(self, type="png"):
-        return b"\x89PNG-fake"
+    def screenshot(self, type="png", quality=None):
+        self.screenshots = getattr(self, "screenshots", []) + [(type, quality)]
+        return b"\x89PNG-fake" if type == "png" else b"\xff\xd8-fake"
 
 
 def renderer_with_fake_page(**overrides):
@@ -141,8 +142,18 @@ class TestFraming:
 
     def test_grid_mode_centres_on_the_grid_point(self):
         r, page = renderer_with_fake_page(center="grid")
-        assert r.render("a1b2c3", self.POSITION) == b"\x89PNG-fake"
+        image = r.render("a1b2c3", self.POSITION)
+        assert image.data == b"\xff\xd8-fake"
+        assert (image.media_type, image.width_px, image.height_px) == ("image/jpeg", 1280, 720)
+        assert page.screenshots == [("jpeg", 85)]
         assert (tar1090._CENTER_JS, [33.7, -117.8, 11]) in page.calls
+
+    def test_png_when_asked(self):
+        r, page = renderer_with_fake_page(image_format="png", width_px=800, height_px=800)
+        image = r.render("a1b2c3", self.POSITION)
+        assert image.data == b"\x89PNG-fake"
+        assert (image.media_type, image.width_px, image.height_px) == ("image/png", 800, 800)
+        assert page.screenshots == [("png", None)]
 
     def test_receiver_mode_centres_on_the_receiver(self):
         r, page = renderer_with_fake_page(center="receiver")
@@ -177,7 +188,7 @@ class TestFraming:
 
     def test_browser_failure_is_a_render_error(self):
         r, page = renderer_with_fake_page()
-        page.screenshot = lambda type="png": (_ for _ in ()).throw(RuntimeError("gone"))
+        page.screenshot = lambda **kw: (_ for _ in ()).throw(RuntimeError("gone"))
         with pytest.raises(tar1090.RenderError, match="browser failure: gone"):
             r.render("a1b2c3", self.POSITION)
 

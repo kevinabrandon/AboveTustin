@@ -2,7 +2,8 @@
 
 Hashtags in the composed text become tag facets so they are clickable.
 The map image, when there is one, is attached with the plain-language
-summary as its alt text.
+summary as its alt text and its aspect ratio declared, which is what lets
+clients lay the post out before the image arrives.
 """
 
 from __future__ import annotations
@@ -76,9 +77,16 @@ class BlueskyPoster:
             self.login()
         text = compose(post.sighting, self.post_config, MAX_LENGTH)
         body = rich_text(text)
-        if post.image_png is not None:
+        if post.image is not None:
+            from atproto import models
+
             alt = summary(post.sighting, self.post_config.tz)
-            self._client.send_image(text=body, image=post.image_png, image_alt=alt)
+            ratio = models.AppBskyEmbedDefs.AspectRatio(
+                width=post.image.width_px, height=post.image.height_px
+            )
+            self._client.send_image(
+                text=body, image=post.image.data, image_alt=alt, image_aspect_ratio=ratio
+            )
         else:
             self._client.send_post(body)
         log.info("posted to Bluesky: %s", text)
