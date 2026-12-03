@@ -21,6 +21,7 @@ from abovetustin.post.webhook import WebhookPoster, render_url
 from abovetustin.render import MapImage
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
+from abovetustin.source.aeroapi import AeroApi
 from abovetustin.source.airlines import AirlineDirectory
 from abovetustin.source.photos import PhotoConfig, PhotoLookup
 from abovetustin.source.routes import RouteLookup
@@ -174,6 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     enrich = _enrich(
         None if cfg.routes is None else RouteLookup(cfg.routes),
         None if cfg.airlines is None else AirlineDirectory.load(cfg.airlines),
+        None if cfg.aeroapi is None else AeroApi(cfg.aeroapi),
     )
 
     def skip(sighting: Sighting) -> str | None:
@@ -237,6 +239,18 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
         except Exception as exc:
             log.error("bluesky: login as %s failed: %s", cfg.bluesky.handle, exc)
             return 1
+    if cfg.aeroapi is not None:
+        try:
+            usage = AeroApi(cfg.aeroapi).usage()
+        except Exception as exc:
+            log.error("aeroapi: the key was not accepted: %s", exc)
+            return 1
+        log.info(
+            "aeroapi: key ok; this month %s calls, $%.2f; limit %d lookups a day",
+            usage.get("total_calls", "?"),
+            float(usage.get("total_cost") or 0.0),
+            cfg.aeroapi.daily_limit,
+        )
     if cfg.airlines is not None:
         airlines = AirlineDirectory.load(cfg.airlines)
         if not airlines:
@@ -280,9 +294,15 @@ def _compose(cfg: config_module.Config, last: int) -> int:
     return 0
 
 
-def _enrich(routes: RouteLookup | None, airlines: AirlineDirectory | None) -> Enrich:
+def _enrich(
+    routes: RouteLookup | None,
+    airlines: AirlineDirectory | None,
+    aeroapi: AeroApi | None = None,
+) -> Enrich:
     """Attach what the callsign tells us: its route, checked against where
-    the aircraft actually was, and the airline flying it."""
+    the aircraft actually was, and the airline flying it. The free route
+    source goes first; FlightAware, which bills per lookup, only answers
+    for what it missed."""
 
     def enrich(sighting: Sighting) -> Sighting:
         closest = sighting.closest
@@ -295,6 +315,10 @@ def _enrich(routes: RouteLookup | None, airlines: AirlineDirectory | None) -> En
                 closest.flight, (closest.lat_deg, closest.lon_deg), closest.altitude_m
             )
         )
+        if route is None and aeroapi is not None:
+            route = aeroapi.lookup(closest.flight, closest.registration, closest.observed_at)
+            if route is not None:
+                log.info("route %s for %s from FlightAware", route.codes, closest.ident)
         operator = None if airlines is None else airlines.name(closest.flight)
         return replace(sighting, route=route, operator=operator)
 

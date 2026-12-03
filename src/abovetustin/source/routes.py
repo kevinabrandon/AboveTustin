@@ -270,4 +270,8 @@ def parse(document: dict[str, Any]) -> Route | None:
             return None
     if not airports:
         return None
-    return Route(callsign=str(document.get("callsign") or ""), airports=tuple(airports))
+    return Route(
+        callsign=str(document.get("callsign") or ""),
+        airports=tuple(airports),
+        source="standing-data",
+    )

@@ -69,6 +69,7 @@ class TestParse:
                 Airport("KSMF", "SMF", SMF["name"], "Sacramento", 38.6954, -121.591003),
                 Airport("KSNA", "SNA", SNA["name"], "Santa Ana", 33.675701, -117.868004),
             ),
+            source="standing-data",
         )
         assert route.origin.code == "SMF" and route.destination.code == "SNA"
         assert route.codes == "SMF-SNA"
@@ -236,6 +237,17 @@ class TestPlausibility:
 
     def test_multi_leg_takes_the_nearest(self):
         assert self.off_km(AP_ATL, AP_ORD, AP_SNA) < 10
+
+    def test_airports_without_coordinates(self):
+        unknown = Airport("KFUL", "FUL", "Fullerton Municipal", "", None, None)
+        # A route the geometry cannot judge is taken at its word.
+        assert Route("X", (unknown, AP_LAX)).off_route_m(TUSTIN, 0.0) == 0.0
+        assert Route("X", (unknown,)).off_route_m(TUSTIN, 0.0) == 0.0
+        # Only the measurable legs of a multi-stop route take part.
+        three = Route("X", (unknown, AP_LAX, AP_SFO))
+        assert three.off_route_m(TUSTIN, 150_000.0) / 1000 < 30  # the LAX-SFO leg
+        assert three.leg_at(TUSTIN).codes == "LAX-SFO"
+        assert Route("X", (unknown, unknown, unknown)).leg_at(TUSTIN).codes == "FUL-FUL-FUL"
 
     def test_leg_at_picks_the_leg_being_flown(self):
         route = Route("UAL1195", (AP_ATL, AP_ORD, AP_LAX, AP_SFO))
