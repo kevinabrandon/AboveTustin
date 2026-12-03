@@ -175,7 +175,7 @@ class Rule:
             ),
             _within(a.elevation_deg, self.elevation_min_deg, self.elevation_max_deg),
             _heading_within(a.track_deg, self.heading_min_deg, self.heading_max_deg),
-            _hours_within(local_time.time(), self.hours),
+            hours_within(local_time.time(), self.hours),
             not self.weekdays or WEEKDAYS[local_time.weekday()] in self.weekdays,
             self.anonymous is None or a.is_anonymous == self.anonymous,
             self.on_ground is None or a.on_ground == self.on_ground,
@@ -292,11 +292,21 @@ def category_name(code: str | None) -> str:
     return CATEGORIES.get((code or "").upper(), UNKNOWN)
 
 
+def matched_rules(sighting: Sighting, config: PostConfig) -> list[Rule]:
+    """The rules that hold for the sighting, in config order."""
+    local = sighting.closest.observed_at.astimezone(config.tz)
+    return [rule for rule in config.rules if rule.matches(sighting, local)]
+
+
+def matched_tags(sighting: Sighting, config: PostConfig) -> list[str]:
+    """The tags of the rules that hold, in config order."""
+    return [rule.tag for rule in matched_rules(sighting, config) if rule.tag]
+
+
 def compose(sighting: Sighting, config: PostConfig, max_length: int) -> str:
     """The post text: the (possibly rule-chosen) template filled in, then
     rule tags and the standing hashtags appended while they fit."""
-    local = sighting.closest.observed_at.astimezone(config.tz)
-    matched = [rule for rule in config.rules if rule.matches(sighting, local)]
+    matched = matched_rules(sighting, config)
     template = next((r.template for r in matched if r.template), config.template)
     text = Template(template).substitute(variables(sighting, config.tz))
     for tag in [r.tag for r in matched if r.tag] + list(config.hashtags):
@@ -354,7 +364,9 @@ def _airport_in(airport: Airport | None, codes: frozenset[str]) -> bool:
     return airport is not None and any(airport.is_called(code) for code in codes)
 
 
-def _hours_within(value: time, window: tuple[time, time] | None) -> bool:
+def hours_within(value: time, window: tuple[time, time] | None) -> bool:
+    """Whether ``value`` falls in the window: inclusive start, exclusive end,
+    which may cross midnight. No window means always."""
     if window is None:
         return True
     start, end = window

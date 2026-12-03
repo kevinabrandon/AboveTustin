@@ -364,6 +364,20 @@ class TestCompose:
         config = replace(self.CONFIG, template="#ADSB ${flight}")
         assert template.compose(SIGHTING, config, 300) == "#ADSB SKW4530 #ProbablyLanding #readsb"
 
+    def test_matched_rules_and_tags(self):
+        cfg = PostConfig(
+            V1_TEMPLATE,
+            rules=(
+                Rule(tag="#Low", altitude_max_m=1000.0),
+                Rule(tag="#High", altitude_min_m=10_000.0),
+                Rule(skip=True, altitude_max_m=1000.0),
+                Rule(template="x", altitude_max_m=1000.0),
+            ),
+            tz=PACIFIC,
+        )
+        assert [r.tag for r in template.matched_rules(SIGHTING, cfg)] == ["#Low", None, None]
+        assert template.matched_tags(SIGHTING, cfg) == ["#Low"]
+
     def test_skipped_by_names_the_first_matching_skip_rule(self):
         cfg = PostConfig(
             V1_TEMPLATE,

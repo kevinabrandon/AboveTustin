@@ -62,6 +62,7 @@ A v1 post looked like this:
 - [x] Bluesky posts
 - [x] Runs as a service and survives a reboot
 - [x] Route lookup: where it came from, where it is going
+- [x] Webhooks: send a sighting to anything that takes an HTTP request, such as a display
 - [ ] X posts
 
 ## Running it

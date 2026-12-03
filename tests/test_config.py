@@ -155,6 +155,52 @@ class TestPostSection:
             config.parse(MINIMAL + '[post]\nrules = "none"\n')
 
 
+class TestWebhooks:
+    RULES = '[[post.rules]]\ntag = "#Low"\naltitude_max = "1000 ft"\n'
+
+    def test_full_and_defaults(self):
+        cfg = config.parse(
+            MINIMAL
+            + self.RULES
+            + '[[post.webhooks]]\nname = "clock"\nurl = "http://d.example/s?t=${text}&f=${flight}"\n'
+            + 'template = "${flight} ${alt_ft}ft"\nonly_tagged = ["#Low"]\nhours = "08:00-22:00"\n'
+            + 'method = "GET"\ntimeout = "5 s"\n'
+            + '[[post.webhooks]]\nurl = "http://e.example/?text=${text}"\n'
+        )
+        clock, other = cfg.webhooks
+        assert (clock.name, clock.method, clock.timeout_s) == ("clock", "GET", 5.0)
+        assert clock.only_tagged == frozenset({"#Low"})
+        assert clock.hours == (time(8, 0), time(22, 0))
+        assert clock.template == "${flight} ${alt_ft}ft"
+        assert (other.name, other.method, other.timeout_s) == ("webhook 2", "POST", 30.0)
+        assert other.only_tagged == frozenset() and other.hours is None and other.template is None
+
+    def test_none_by_default(self):
+        assert config.parse(MINIMAL).webhooks == ()
+
+    @pytest.mark.parametrize(
+        ("body", "message"),
+        [
+            ('name = "x"', r"\[post.webhooks\[0\]\] is missing url"),
+            ('url = "http://x/?t=${txt}"', "url: unknown variable\(s\): txt"),
+            ('url = "http://x/?t=${"', "url: malformed template"),
+            (
+                'url = "http://x/?t=${text}"\ntemplate = "${nope}"',
+                "template: unknown template variable",
+            ),
+            ('url = "http://x/?t=${text}"\nonly_tagged = ["#Nope"]', "#Nope is not the tag of any"),
+            ('url = "http://x/?t=${text}"\nonly_tagged = ["Low"]', "Low is not the tag of any"),
+            ('url = "http://x/?t=${text}"\nonly_tagged = []', "must list at least one tag"),
+            ('url = "http://x/?t=${text}"\nmethod = "PUT"', "method must be one of POST, GET"),
+            ('url = "http://x/?t=${text}"\ncolour = "red"', "unknown key\(s\): colour"),
+            ('url = "http://x/?t=${text}"\nhours = "late"', 'hours must look like "23:00-07:00"'),
+        ],
+    )
+    def test_rejected(self, body, message):
+        with pytest.raises(config.ConfigError, match=message):
+            config.parse(MINIMAL + self.RULES + "[[post.webhooks]]\n" + body + "\n")
+
+
 class TestBlueskySection:
     def test_present(self):
         cfg = config.parse(MINIMAL + '[bluesky]\nhandle = "a.b.c"\napp_password = "p"\n')

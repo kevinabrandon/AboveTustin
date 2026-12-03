@@ -17,6 +17,7 @@ from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
 from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
+from abovetustin.post.webhook import WebhookPoster, render_url
 from abovetustin.render import MapImage
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
@@ -133,7 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "compose":
         return _compose(cfg, args.last)
     if args.command == "check":
-        return _check(cfg)
+        return _check(cfg, args.verbose)
 
     sinks: list[Sink] = [JsonlLog(cfg.log_path).post, ImageDirectory(cfg.image_dir).post]
     if args.dry_run:
@@ -148,6 +149,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.exit(2, f"error: Bluesky login as {cfg.bluesky.handle} failed: {exc}\n")
         sinks.append(poster.post)
         mode = f"posting to Bluesky as {cfg.bluesky.handle}"
+        for webhook in cfg.webhooks:
+            sinks.append(WebhookPoster(webhook, cfg.post).post)
+        if cfg.webhooks:
+            mode += f" and {len(cfg.webhooks)} webhook(s): " + ", ".join(
+                w.name for w in cfg.webhooks
+            )
+    if args.dry_run and cfg.webhooks:
+        log.info("%d webhook(s) configured; off in a dry run", len(cfg.webhooks))
 
     tracker = Tracker(cfg.tracker)
     log.info(
@@ -195,9 +204,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _check(cfg: config_module.Config) -> int:
+def _check(cfg: config_module.Config, verbose: bool = False) -> int:
     """Fail fast on anything the service would fail on: an unreachable receiver
-    or a bad Bluesky login. Exit status 0 means run will start cleanly."""
+    or a bad Bluesky login. Exit status 0 means run will start cleanly.
+    Webhooks are not called: the config load validated them, and a display
+    that happens to be busy or off should not keep the service down. With
+    ``verbose``, each webhook's URL is shown for the last logged sighting."""
     try:
         snapshot = readsb.fetch(cfg.source.url, cfg.receiver, cfg.source.timeout_s)
     except Exception as exc:
@@ -232,13 +244,24 @@ def _check(cfg: config_module.Config) -> int:
             return 1
         log.info("airlines: %d known, from %s", len(airlines), cfg.airlines.path)
     log.info(
-        "config ok: alarm zone %.1f km / %.0f°, %d post rules, rendering %s, route lookup %s",
+        "config ok: alarm zone %.1f km / %.0f°, %d post rules, %d webhook(s), rendering %s, "
+        "route lookup %s",
         cfg.tracker.distance_alarm_m / 1000,
         cfg.tracker.elevation_alarm_deg,
         len(cfg.post.rules),
+        len(cfg.webhooks),
         "on" if cfg.render else "off",
         "on" if cfg.routes else "off",
     )
+    if verbose and cfg.webhooks and cfg.log_path.exists():
+        last = list(read(cfg.log_path))[-1:]
+        for sighting, _ in last:
+            for webhook in cfg.webhooks:
+                log.info(
+                    "webhook %s would call %s",
+                    webhook.name,
+                    render_url(webhook, Post(sighting), cfg.post),
+                )
     return 0
 
 
