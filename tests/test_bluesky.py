@@ -103,6 +103,12 @@ def test_post_with_image_attaches_it_with_summary_alt_text():
     assert alt.startswith("SKW4530: 0.2 mi away at 1,600 ft, 59.7° above the horizon")
 
 
+def test_skipped_post_is_not_sent():
+    poster, clients = make_poster()
+    poster.post(Post(SIGHTING, skipped_by="post.rules[0]"))
+    assert clients == []
+
+
 def test_post_without_image_is_text_only_and_logs_in_once():
     poster, clients = make_poster()
     poster.post(Post(SIGHTING))

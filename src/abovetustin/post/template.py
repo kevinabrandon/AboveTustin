@@ -8,7 +8,8 @@ same set v1 offered. Rules add hashtags and can swap in a different
 template, each gated by conditions on the sighting; see :class:`Rule`.
 Rules are evaluated in order, all conditions of a rule must hold, the
 first matching rule with a template wins, and tags are appended while the
-post stays within the poster's length limit.
+post stays within the poster's length limit. A rule marked ``skip`` posts
+nothing for a matching sighting; see :func:`skipped_by`.
 """
 
 from __future__ import annotations
@@ -84,11 +85,13 @@ def validate_template(text: str) -> None:
 @dataclass(frozen=True, slots=True)
 class Rule:
     """A hashtag and/or replacement template, applied when every set
-    condition holds. Ranges are inclusive. Headings and hours may wrap:
-    ``heading_min_deg=315, heading_max_deg=45`` is the northern quadrant."""
+    condition holds, or with ``skip`` a reason not to post at all. Ranges
+    are inclusive. Headings and hours may wrap: ``heading_min_deg=315,
+    heading_max_deg=45`` is the northern quadrant."""
 
     tag: str | None = None
     template: str | None = None
+    skip: bool = False
     altitude_min_m: float | None = None
     altitude_max_m: float | None = None
     distance_min_m: float | None = None
@@ -106,6 +109,8 @@ class Rule:
     weekdays: frozenset[str] = frozenset()
     anonymous: bool | None = None
     on_ground: bool | None = None
+    #: Needs readsb's aircraft database; see :attr:`Aircraft.military`.
+    military: bool | None = None
     #: Whether the callsign's route was found.
     route_known: bool | None = None
     #: Airport codes, ICAO or IATA; the flight's origin (destination) must be one of them.
@@ -129,6 +134,7 @@ class Rule:
             not self.weekdays or WEEKDAYS[local_time.weekday()] in self.weekdays,
             self.anonymous is None or a.is_anonymous == self.anonymous,
             self.on_ground is None or a.on_ground == self.on_ground,
+            self.military is None or a.military == self.military,
             self.route_known is None or (sighting.route is not None) == self.route_known,
             _airport_in(None if sighting.route is None else sighting.route.origin, self.origin),
             _airport_in(
@@ -197,6 +203,16 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "dest_icao": UNKNOWN if dest is None else dest.icao,
         "dest_city": UNKNOWN if dest is None or not dest.location else dest.location,
     }
+
+
+def skipped_by(sighting: Sighting, config: PostConfig) -> str | None:
+    """Why the sighting should not be posted: the name of the first skip
+    rule it matches, ``post.rules[3]`` say, or None to post it."""
+    local = sighting.closest.observed_at.astimezone(config.tz)
+    for index, rule in enumerate(config.rules):
+        if rule.skip and rule.matches(sighting, local):
+            return f"post.rules[{index}]"
+    return None
 
 
 def compose(sighting: Sighting, config: PostConfig, max_length: int) -> str:

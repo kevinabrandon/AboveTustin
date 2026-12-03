@@ -13,6 +13,8 @@ class Post:
 
     sighting: Sighting
     image_png: bytes | None = None
+    #: Set when a skip rule matched: the sighting is logged but not posted.
+    skipped_by: str | None = None
 
     @property
     def image_name(self) -> str:

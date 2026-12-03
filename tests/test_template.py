@@ -167,6 +167,13 @@ class TestRules:
         assert Rule(anonymous=True).matches(anon, self.LOCAL)
         assert self.match(on_ground=False)
 
+    def test_military(self):
+        assert self.match(military=False)
+        assert not self.match(military=True)
+        mil = replace(SIGHTING, closest=replace(CLOSEST, db_flags=1))
+        assert Rule(military=True).matches(mil, self.LOCAL)
+        assert not Rule(military=False).matches(mil, self.LOCAL)
+
     def test_route_known(self):
         assert self.match(route_known=False)
         assert not self.match(route_known=True)
@@ -242,6 +249,26 @@ class TestCompose:
     def test_tag_already_in_text_is_not_repeated(self):
         config = replace(self.CONFIG, template="#ADSB ${flight}")
         assert template.compose(SIGHTING, config, 300) == "#ADSB SKW4530 #ProbablyLanding #readsb"
+
+    def test_skipped_by_names_the_first_matching_skip_rule(self):
+        cfg = PostConfig(
+            V1_TEMPLATE,
+            rules=(
+                Rule(tag="#Low", altitude_max_m=1000.0),
+                Rule(skip=True, altitude_min_m=10_000.0),  # too high: no match
+                Rule(skip=True, heading_min_deg=180.0, heading_max_deg=270.0, military=False),
+                Rule(skip=True),
+            ),
+            tz=PACIFIC,
+        )
+        assert template.skipped_by(SIGHTING, cfg) == "post.rules[2]"
+        mil = replace(SIGHTING, closest=replace(CLOSEST, db_flags=1))
+        assert template.skipped_by(mil, cfg) == "post.rules[3]"
+        assert template.skipped_by(SIGHTING, PostConfig(V1_TEMPLATE, rules=cfg.rules[:2])) is None
+
+    def test_skip_rules_add_nothing_to_the_text(self):
+        cfg = PostConfig(V1_TEMPLATE, rules=(Rule(skip=True),), hashtags=("#x",), tz=PACIFIC)
+        assert template.compose(SIGHTING, cfg, 300).endswith("20:02:31. #x")
 
     def test_no_rules_no_hashtags(self):
         assert template.compose(SIGHTING, PostConfig("${flight}"), 300) == "SKW4530"

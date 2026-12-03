@@ -39,10 +39,12 @@ def sample_document():
                 "rssi": -12.5,
                 "seen": 0.1,
                 "messages": 400,
+                "dbFlags": 0,
             },
             {  # on the ground
                 "hex": "d4e5f6",
                 "alt_baro": "ground",
+                "dbFlags": 9,  # military and LADD
                 "gs": 12.0,
                 "lat": 33.70,
                 "lon": -117.86,
@@ -115,6 +117,16 @@ class TestParse:
         assert a.ground_speed_m_per_s is None
         assert a.vertical_rate_m_per_s == pytest.approx(0.32512)
         assert a.seen_s == 0.0
+
+    def test_database_flags(self):
+        snap = readsb.parse(sample_document(), RECEIVER)
+        civil, military, no_db = snap.aircraft
+        assert (civil.db_flags, civil.military) == (0, False)
+        assert (military.db_flags, military.military) == (9, True)
+        assert (no_db.db_flags, no_db.military) == (None, False)
+        doc = sample_document()
+        doc["aircraft"][0]["dbFlags"] = "1"  # not a number: ignored
+        assert readsb.parse(doc, RECEIVER).aircraft[0].db_flags is None
 
     def test_ident_prefers_callsign_then_registration(self):
         snap = readsb.parse(sample_document(), RECEIVER)

@@ -54,7 +54,12 @@ def test_example_file_parses():
         None,
         "#WelcomeHome",
         "#ComeBackSoon",
+        None,
+        "#Military",
     ]
+    assert cfg.post.rules[11].skip is True and cfg.post.rules[11].military is False
+    assert cfg.post.rules[11].altitude_min_m == pytest.approx(7620.0)
+    assert cfg.post.rules[12].military is True and cfg.post.rules[12].skip is False
     assert cfg.post.rules[7].route_known is True and "${route}" in (
         cfg.post.rules[7].template or ""
     )
@@ -94,9 +99,17 @@ class TestPostSection:
 
     def test_rule_needs_tag_or_template(self):
         with pytest.raises(
-            config.ConfigError, match=r"\[post.rules\[0\]\] needs a tag or a template"
+            config.ConfigError, match=r"\[post.rules\[0\]\] needs a tag, a template or skip"
         ):
             config.parse(MINIMAL + '[[post.rules]]\naltitude_max = "1000 ft"\n')
+
+    def test_skip_rule(self):
+        cfg = config.parse(MINIMAL + "[[post.rules]]\nskip = true\nmilitary = false\n")
+        assert cfg.post.rules[0].skip is True and cfg.post.rules[0].military is False
+        with pytest.raises(config.ConfigError, match="a skip rule posts nothing"):
+            config.parse(MINIMAL + '[[post.rules]]\nskip = true\ntag = "#x"\n')
+        with pytest.raises(config.ConfigError, match="skip must be true or false"):
+            config.parse(MINIMAL + '[[post.rules]]\nskip = "yes"\n')
 
     def test_rule_unknown_key(self):
         with pytest.raises(

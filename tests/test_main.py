@@ -105,6 +105,27 @@ def test_enrich_runs_before_render_and_sinks(caplog):
     assert "sighting TEST001 (SMF-SMF):" in caplog.text
 
 
+def test_skipped_sighting_is_not_rendered_but_reaches_the_sinks(caplog):
+    source = FakeSource(snapshots(800.0, None, None))
+    seen, rendered = [], []
+    with caplog.at_level(logging.INFO, logger="abovetustin"):
+        count = main.poll_loop(
+            source,
+            Tracker(CONFIG),
+            [seen.append],
+            interval_s=0,
+            skip=lambda s: "post.rules[1]" if s.closest.distance_m < 1000.0 else None,
+            render=lambda s: rendered.append(s) or b"png",
+            sleep=lambda _: None,
+            max_polls=3,
+        )
+    assert count == 1
+    assert rendered == []
+    assert seen[0].skipped_by == "post.rules[1]" and seen[0].image_png is None
+    assert "sighting TEST001: 0.5 mi away" in caplog.text
+    assert "not posted: matches post.rules[1]" in caplog.text
+
+
 def test_render_result_travels_with_the_post():
     source = FakeSource(snapshots(800.0, None, None))
     seen = []

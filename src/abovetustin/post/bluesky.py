@@ -70,6 +70,8 @@ class BlueskyPoster:
         return did
 
     def post(self, post: Post) -> None:
+        if post.skipped_by is not None:
+            return
         if self._client is None:
             self.login()
         text = compose(post.sighting, self.post_config, MAX_LENGTH)

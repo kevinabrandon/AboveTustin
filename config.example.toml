@@ -100,8 +100,10 @@ hashtags = ["#ADSB", "#readsb"]
 # distance_min/max, speed_min/max, vertical_rate_min/max (strings with units),
 # elevation_min_deg/max_deg, heading_min_deg/max_deg (may wrap through north),
 # hours ("23:00-07:00", may cross midnight), weekdays (["sat", "sun"]),
-# anonymous, on_ground and route_known (true/false), origin and destination
-# (lists of airport codes, ICAO or IATA). These are v1's hashtags.
+# anonymous, on_ground, military and route_known (true/false), origin and
+# destination (lists of airport codes, ICAO or IATA). A rule with skip = true
+# instead posts nothing for a matching sighting; it is still logged.
+# These are v1's hashtags.
 [[post.rules]]
 tag = "#AfterHours"
 hours = "23:00-07:00"
@@ -156,6 +158,19 @@ destination = ["SNA"]
 [[post.rules]]
 tag = "#ComeBackSoon"
 origin = ["SNA"]
+
+[[post.rules]]
+# Leave out the cruising traffic on the airway overhead, unless it is military.
+# military needs readsb's aircraft database; see deploy/README.md.
+skip = true
+altitude_min = "25000 ft"
+heading_min_deg = 300
+heading_max_deg = 345
+military = false
+
+[[post.rules]]
+tag = "#Military"
+military = true
 
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.

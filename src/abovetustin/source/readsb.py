@@ -93,7 +93,14 @@ def _aircraft(entry: dict[str, Any], receiver: LatLonDeg, observed_at: datetime)
         bearing_deg=geomath.bearing_deg(receiver, position),
         elevation_deg=elevation_deg,
         observed_at=observed_at,
+        db_flags=_integer(entry.get("dbFlags")),
     )
+
+
+def _integer(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
 
 
 def _number(value: Any) -> float | None:
