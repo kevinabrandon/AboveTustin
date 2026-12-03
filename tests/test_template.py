@@ -58,6 +58,35 @@ class TestVariables:
             "#SKW4530 : 0.2 mi away @ 1600 ft and 59.7° frm hrzn, heading SW @ 132mi/h 20:02:31."
         )
 
+    def test_database_variables(self):
+        a = replace(
+            CLOSEST,
+            description="AIRBUS HELICOPTERS EC-135/635",
+            owner="REACH AIR MEDICAL SERVICES LLC",
+            year=2016,
+            category="A7",
+        )
+        v = template.variables(replace(SIGHTING, closest=a), PACIFIC)
+        assert v["desc"] == "AIRBUS HELICOPTERS EC-135/635"
+        assert v["owner"] == "REACH AIR MEDICAL SERVICES LLC"
+        assert (v["year"], v["category"]) == ("2016", "helicopter")
+        bare = template.variables(SIGHTING, PACIFIC)
+        assert {bare[k] for k in ("desc", "owner", "year", "category")} == {"?"}
+
+    @pytest.mark.parametrize(
+        ("code", "name"),
+        [
+            ("A1", "light"),
+            ("a5", "heavy"),
+            ("A7", "helicopter"),
+            ("A0", "?"),
+            ("", "?"),
+            (None, "?"),
+        ],
+    )
+    def test_category_names(self, code, name):
+        assert template.category_name(code) == name
+
     def test_route_variables(self):
         v = template.variables(ROUTED, PACIFIC)
         assert (v["route"], v["origin"], v["dest"]) == ("SMF-SNA", "SMF", "SNA")

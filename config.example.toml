@@ -88,7 +88,11 @@ cache = "6 h"
 
 [post]
 # The text of a post. Placeholders are ${name}; the full list is in
-# src/abovetustin/post/template.py. This is the v1 template.
+# src/abovetustin/post/template.py. This is the v1 template. With readsb's
+# aircraft database on (see deploy/README.md), ${desc}, ${owner} and ${year}
+# say what the aircraft is, and ${category} is what it broadcasts about
+# itself (light, large, heavy, helicopter, ...):
+#   "${desc} ${registration} (${owner}, ${year}) ${dist_mi} mi away @ ${alt_ft} ft, heading ${heading} ${time}"
 template = "#${flight} : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
 # Appended to every post, after any rule tags, while there is room.
 hashtags = ["#ADSB", "#readsb"]

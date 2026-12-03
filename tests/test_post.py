@@ -134,6 +134,8 @@ class TestImages:
         rec = jsonl.record(SIGHTING)
         del rec["route"]
         rec["schema"] = 1
+        for later in ("db_flags", "description", "owner", "year", "category"):
+            del rec["closest"][later]
         assert jsonl.from_record(rec) == SIGHTING
 
     def test_read_yields_sightings_with_image_names(self, tmp_path):
