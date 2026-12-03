@@ -19,6 +19,7 @@ from datetime import datetime, time, tzinfo
 from string import Template
 
 from abovetustin import geomath, units
+from abovetustin.post.names import tidy_description, tidy_owner
 from abovetustin.route import Airport
 from abovetustin.tracker import Sighting
 from abovetustin.units import Magnitude
@@ -29,8 +30,10 @@ VARIABLES = {
     "icao": "the 24-bit address, upper case",
     "registration": "registration, if known",
     "type": "ICAO type designator, if known",
-    "desc": "long type name, e.g. BOEING 737-800, if known",
-    "owner": "registered owner or operator, if known",
+    "desc": "long type name, tidied: Boeing 737-800, if known",
+    "desc_raw": "long type name as readsb spells it: BOEING 737-800",
+    "owner": "registered owner or operator, tidied: Southwest Airlines, if known",
+    "owner_raw": "owner as readsb spells it: SOUTHWEST AIRLINES CO",
     "year": "year of manufacture, if known",
     "category": "what the aircraft says it is: light, large, heavy, helicopter, glider, ...",
     "dist_mi": "closest-approach distance, statute miles",
@@ -201,8 +204,10 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "icao": a.hex.upper(),
         "registration": a.registration or UNKNOWN,
         "type": a.aircraft_type or UNKNOWN,
-        "desc": a.description or UNKNOWN,
-        "owner": a.owner or UNKNOWN,
+        "desc": tidy_description(a.description) or UNKNOWN,
+        "desc_raw": a.description or UNKNOWN,
+        "owner": tidy_owner(a.owner) or UNKNOWN,
+        "owner_raw": a.owner or UNKNOWN,
         "year": UNKNOWN if a.year is None else str(a.year),
         "category": category_name(a.category),
         "dist_mi": conv(a.distance_m, "m", "mi", ".1f"),

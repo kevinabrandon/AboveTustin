@@ -67,11 +67,14 @@ class TestVariables:
             category="A7",
         )
         v = template.variables(replace(SIGHTING, closest=a), PACIFIC)
-        assert v["desc"] == "AIRBUS HELICOPTERS EC-135/635"
-        assert v["owner"] == "REACH AIR MEDICAL SERVICES LLC"
+        assert v["desc"] == "Airbus Helicopters EC-135/635"
+        assert v["desc_raw"] == "AIRBUS HELICOPTERS EC-135/635"
+        assert v["owner"] == "Reach Air Medical Services"
+        assert v["owner_raw"] == "REACH AIR MEDICAL SERVICES LLC"
         assert (v["year"], v["category"]) == ("2016", "helicopter")
         bare = template.variables(SIGHTING, PACIFIC)
-        assert {bare[k] for k in ("desc", "owner", "year", "category")} == {"?"}
+        keys = ("desc", "desc_raw", "owner", "owner_raw", "year", "category")
+        assert {bare[k] for k in keys} == {"?"}
 
     @pytest.mark.parametrize(
         ("code", "name"),
