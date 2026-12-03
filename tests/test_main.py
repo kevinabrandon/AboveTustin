@@ -126,6 +126,30 @@ def test_skipped_sighting_is_not_rendered_but_reaches_the_sinks(caplog):
     assert "not posted: matches post.rules[1]" in caplog.text
 
 
+def test_enrich_hook_looks_up_route_at_the_aircraft_position_and_the_airline():
+    from dataclasses import replace
+
+    from abovetustin.source.airlines import AirlineDirectory
+
+    class Lookup:
+        calls = []
+
+        def lookup(self, callsign, position=None):
+            self.calls.append((callsign, position))
+            return None
+
+    lookup = Lookup()
+    enrich = main._enrich(lookup, AirlineDirectory({"TSA": "Test Air"}))
+    flight = replace(aircraft(300.0, 0), flight="TSA123")
+    out = enrich(main.Sighting(flight, T0, T0, 1))
+    assert lookup.calls == [("TSA123", (0.0, 0.0))]
+    assert out.operator == "Test Air" and out.route is None
+    anon = replace(flight, hex="~f00001")
+    assert enrich(main.Sighting(anon, T0, T0, 1)).operator is None
+    assert lookup.calls == [("TSA123", (0.0, 0.0))]
+    assert main._enrich(None, None)(main.Sighting(flight, T0, T0, 1)).operator is None
+
+
 def test_render_result_travels_with_the_post():
     source = FakeSource(snapshots(800.0, None, None))
     seen = []

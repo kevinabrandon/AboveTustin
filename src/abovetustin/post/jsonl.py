@@ -35,6 +35,7 @@ def record(sighting: Sighting, image_name: str | None = None) -> dict[str, Any]:
         "image": image_name,
         "closest": closest,
         "route": None if sighting.route is None else asdict(sighting.route),
+        "operator": sighting.operator,
     }
 
 
@@ -48,6 +49,7 @@ def from_record(record: dict[str, Any]) -> Sighting:
         last_seen_at=datetime.fromisoformat(record["last_seen_at"]),
         samples=int(record["samples"]),
         route=_route(record.get("route")),
+        operator=record.get("operator"),
     )
 
 

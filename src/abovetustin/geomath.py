@@ -36,6 +36,27 @@ def bearing_deg(a: LatLonDeg, b: LatLonDeg) -> float:
     return math.degrees(math.atan2(x, y)) % 360
 
 
+def cross_track_m(start: LatLonDeg, end: LatLonDeg, point: LatLonDeg) -> float:
+    """Signed distance from ``point`` to the great circle through ``start``
+    and ``end``: negative to the left of the direction of travel."""
+    d13 = distance_m(start, point) / EARTH_MEAN_RADIUS_M
+    t13 = math.radians(bearing_deg(start, point))
+    t12 = math.radians(bearing_deg(start, end))
+    return math.asin(math.sin(d13) * math.sin(t13 - t12)) * EARTH_MEAN_RADIUS_M
+
+
+def along_track_m(start: LatLonDeg, end: LatLonDeg, point: LatLonDeg) -> float:
+    """How far along the great circle from ``start`` towards ``end`` the
+    foot of ``point`` falls: negative when it lies behind ``start``."""
+    d13 = distance_m(start, point) / EARTH_MEAN_RADIUS_M
+    dxt = cross_track_m(start, end, point) / EARTH_MEAN_RADIUS_M
+    cos_dat = math.cos(d13) / math.cos(dxt) if math.cos(dxt) else 1.0
+    dat = math.acos(max(-1.0, min(1.0, cos_dat))) * EARTH_MEAN_RADIUS_M
+    t13 = math.radians(bearing_deg(start, point))
+    t12 = math.radians(bearing_deg(start, end))
+    return -dat if math.cos(t13 - t12) < 0 else dat
+
+
 def elevation_angle_deg(ground_distance_m: float, altitude_m: float) -> float:
     """Angle above the horizon of a point ``altitude_m`` up and
     ``ground_distance_m`` away along the ground.

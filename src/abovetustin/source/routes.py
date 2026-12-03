@@ -9,6 +9,12 @@ asked about; a registration flown as a callsign has no scheduled route.
 Answers, including "no such route", are cached so a callsign that passes
 twice in an afternoon costs one request. A lookup that fails for any
 reason yields no route rather than an error: the post goes out without it.
+
+Callsigns get reused, so a route is checked for plausibility against the
+aircraft's position: it must lie within ``max_off_route_m`` (or 15 % of
+the leg, for long legs that bend around weather and airways) of one leg
+of the route, counting a little past each end. tar1090's route API does
+the same check server-side; the mirror used here does not.
 """
 
 from __future__ import annotations
@@ -23,7 +29,8 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from abovetustin import __version__
+from abovetustin import __version__, geomath
+from abovetustin.geomath import LatLonDeg
 from abovetustin.route import Airport, Route
 
 log = logging.getLogger(__name__)
@@ -42,6 +49,13 @@ class RouteConfig:
     timeout_s: float = 10.0
     #: How long an answer, or the lack of one, is remembered.
     cache_s: float = 6 * 3600.0
+    #: A route whose nearest leg passes farther than this from the aircraft
+    #: (or than 15 % of the leg's length, if more) is not the aircraft's route.
+    max_off_route_m: float = 150_000.0
+
+
+#: Long legs wander: allow this fraction of the leg as well as the fixed limit.
+OFF_ROUTE_FRACTION = 0.15
 
 
 class RouteLookup:
@@ -56,14 +70,35 @@ class RouteLookup:
         self._clock = clock
         self._cache: dict[str, tuple[float, Route | None]] = {}
 
-    def lookup(self, callsign: str | None) -> Route | None:
-        """The route for ``callsign``, or None if it has none or cannot be found."""
+    def lookup(self, callsign: str | None, position: LatLonDeg | None = None) -> Route | None:
+        """The route for ``callsign``, or None if it has none, cannot be found,
+        or does not pass anywhere near ``position``."""
         if callsign is None:
             return None
         callsign = callsign.strip().upper()
         if not FLIGHT_CALLSIGN.match(callsign):
             return None
+        route = self._cached_or_fetched(callsign)
+        if route is None or position is None:
+            return route
+        off_m = route.off_route_m(position, self.config.max_off_route_m)
+        if off_m > self.limit_m(route):
+            log.info(
+                "route %s for %s passes %.0f km from here; not this aircraft's route",
+                route.codes,
+                callsign,
+                off_m / 1000,
+            )
+            return None
+        return route
 
+    def limit_m(self, route: Route) -> float:
+        """How far off the route an aircraft may be and still be on it."""
+        legs = zip(route.airports, route.airports[1:], strict=False)
+        longest = max((geomath.distance_m(a.position, b.position) for a, b in legs), default=0.0)
+        return max(self.config.max_off_route_m, OFF_ROUTE_FRACTION * longest)
+
+    def _cached_or_fetched(self, callsign: str) -> Route | None:
         now = self._clock()
         cached = self._cache.get(callsign)
         if cached is not None and now - cached[0] < self.config.cache_s:
