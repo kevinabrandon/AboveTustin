@@ -35,10 +35,22 @@ class Aircraft:
     bearing_deg: float
     elevation_deg: float | None
     observed_at: datetime
+    #: readsb's database flags for the address (bit 0 military, 1 interesting,
+    #: 2 PIA, 3 LADD). readsb leaves the field out when it is zero and when it
+    #: runs without an aircraft database, so None means "no flags set" at best.
+    db_flags: int | None = None
 
     @property
     def is_anonymous(self) -> bool:
         return self.hex.startswith("~")
+
+    @property
+    def military(self) -> bool:
+        """Listed as military in readsb's aircraft database. False when there
+        is no database, so a condition on it cannot match until there is; the
+        registration and type fields, which the same database supplies, tell
+        the two apart."""
+        return self.db_flags is not None and bool(self.db_flags & 1)
 
     @property
     def ident(self) -> str:

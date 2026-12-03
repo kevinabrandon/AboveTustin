@@ -16,6 +16,26 @@ restarts if it fails, and logs to the journal.
   `config.example.toml`, with the receiver position set and, to post, a
   `[bluesky]` section holding the handle and an app password. Keep it mode 0600.
 
+## Aircraft database
+
+readsb only reports registration, type and the flags behind the `military` rule
+condition when it is started with wiedehopf's aircraft database. The readsb
+installer may already have done this; if `aircraft.json` entries have no `r`,
+`t` or `dbFlags` keys, add it:
+
+```sh
+sudo wget -O /usr/local/share/tar1090/aircraft.csv.gz \
+  https://github.com/wiedehopf/tar1090-db/raw/csv/aircraft.csv.gz
+# in /etc/default/readsb, append to JSON_OPTIONS:
+#   --db-file=/usr/local/share/tar1090/aircraft.csv.gz --db-file-lt
+sudo systemctl restart readsb
+```
+
+The file is a snapshot; re-run the download now and then. readsb only writes
+`dbFlags` when it is non-zero, so most aircraft never show it; `r` and `t` on
+nearly every aircraft is the sign the database is on. `abovetustin check` warns
+when the rules mention `military` and the receiver sends no database fields.
+
 ## Install
 
 ```sh

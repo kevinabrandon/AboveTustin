@@ -15,7 +15,7 @@ from abovetustin.post import Post
 from abovetustin.post.bluesky import MAX_LENGTH, BlueskyPoster
 from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
-from abovetustin.post.template import compose
+from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
@@ -30,6 +30,8 @@ Sink = Callable[[Post], None]
 Render = Callable[[Sighting], bytes | None]
 #: Adds what the receiver could not know, such as the route, to a completed sighting.
 Enrich = Callable[[Sighting], Sighting]
+#: Why a sighting should be logged but not posted, or None to post it.
+Skip = Callable[[Sighting], str | None]
 
 
 def poll_loop(
@@ -39,6 +41,7 @@ def poll_loop(
     interval_s: float,
     *,
     enrich: Enrich | None = None,
+    skip: Skip | None = None,
     render: Render | None = None,
     when_idle: Callable[[], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
@@ -46,8 +49,10 @@ def poll_loop(
 ) -> int:
     """Poll ``fetch`` every ``interval_s``, feed the tracker, pass each
     completed sighting through ``enrich``, render an image for it and hand the
-    post to every sink. Returns the number of sightings. A failing fetch is
-    logged and skipped; a failing sink is logged and the others still run.
+    post to every sink. A sighting ``skip`` gives a reason for goes to the
+    sinks unrendered and marked, so the log keeps it and the posters leave it.
+    Returns the number of sightings. A failing fetch is logged and skipped; a
+    failing sink is logged and the others still run.
     ``when_idle`` runs on polls where nothing is being tracked, for
     housekeeping that would disturb a track.
     """
@@ -74,8 +79,13 @@ def poll_loop(
                 sightings += 1
                 if enrich is not None:
                     sighting = enrich(sighting)
-                log.info("sighting %s", summary(sighting))
-                post = Post(sighting, render(sighting) if render is not None else None)
+                reason = None if skip is None else skip(sighting)
+                if reason is not None:
+                    log.info("sighting %s, not posted: matches %s", summary(sighting), reason)
+                    post = Post(sighting, skipped_by=reason)
+                else:
+                    log.info("sighting %s", summary(sighting))
+                    post = Post(sighting, render(sighting) if render is not None else None)
                 for sink in sinks:
                     try:
                         sink(post)
@@ -151,9 +161,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     enrich = None if cfg.routes is None else _with_route(RouteLookup(cfg.routes))
 
+    def skip(sighting: Sighting) -> str | None:
+        return skipped_by(sighting, cfg.post)
+
     try:
         if cfg.render is None:
-            poll_loop(fetch, tracker, sinks, cfg.source.poll_interval_s, enrich=enrich)
+            poll_loop(fetch, tracker, sinks, cfg.source.poll_interval_s, enrich=enrich, skip=skip)
         else:
             with Tar1090Renderer(cfg.render, cfg.receiver) as renderer:
                 poll_loop(
@@ -162,6 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     sinks,
                     cfg.source.poll_interval_s,
                     enrich=enrich,
+                    skip=skip,
                     render=lambda s: _render_or_none(renderer, s),
                     when_idle=renderer.reload_if_stale,
                 )
@@ -179,6 +193,19 @@ def _check(cfg: config_module.Config) -> int:
         log.error("receiver: cannot read %s: %s", cfg.source.url, exc)
         return 1
     log.info("receiver: %d aircraft with positions at %s", len(snapshot.aircraft), cfg.source.url)
+    # readsb omits dbFlags when zero, so its presence proves nothing; the
+    # registration and type fields come from the same database and are common.
+    has_database = any(a.registration or a.aircraft_type for a in snapshot.aircraft)
+    if (
+        snapshot.aircraft
+        and not has_database
+        and any(r.military is not None for r in cfg.post.rules)
+    ):
+        log.warning(
+            "receiver: aircraft.json carries no registrations or types, so readsb has no "
+            "aircraft database and rules on military cannot match; start it with --db-file "
+            "(see deploy/README.md)"
+        )
     if cfg.bluesky is None:
         log.info("bluesky: not configured; run would need --dry-run")
     else:
@@ -207,7 +234,9 @@ def _compose(cfg: config_module.Config, last: int) -> int:
     records = list(read(cfg.log_path))[-last:]
     for sighting, image_name in records:
         text = compose(sighting, cfg.post, MAX_LENGTH)
-        print(f"{text}\n    [{len(text)} chars, image: {image_name or 'none'}]")
+        reason = skipped_by(sighting, cfg.post)
+        note = "" if reason is None else f", not posted: matches {reason}"
+        print(f"{text}\n    [{len(text)} chars, image: {image_name or 'none'}{note}]")
     return 0
 
 

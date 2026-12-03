@@ -48,10 +48,10 @@ _RULE_QUANTITIES = {
     "vertical_rate_max": ("m/s", "vertical_rate_max_m_per_s"),
 }
 _RULE_ANGLES = ("elevation_min_deg", "elevation_max_deg", "heading_min_deg", "heading_max_deg")
-_RULE_FLAGS = ("anonymous", "on_ground", "route_known")
+_RULE_FLAGS = ("anonymous", "on_ground", "military", "route_known")
 _RULE_AIRPORTS = ("origin", "destination")
 _RULE_KEYS = (
-    {"tag", "template", "hours", "weekdays"}
+    {"tag", "template", "skip", "hours", "weekdays"}
     | set(_RULE_AIRPORTS)
     | set(_RULE_QUANTITIES)
     | set(_RULE_ANGLES)
@@ -182,9 +182,14 @@ def _rule(post: _Section, index: int, raw: Any) -> Rule:
     unknown = sorted(set(section.table) - _RULE_KEYS)
     if unknown:
         raise ConfigError(f"[{section.name}] unknown key(s): {', '.join(unknown)}")
-    if "tag" not in section.table and "template" not in section.table:
-        raise ConfigError(f"[{section.name}] needs a tag or a template")
-    fields: dict[str, Any] = {}
+    fields: dict[str, Any] = {"skip": section.boolean("skip", False)}
+    says_what = {"tag", "template"} & set(section.table)
+    if fields["skip"] and says_what:
+        raise ConfigError(
+            f"[{section.name}] a skip rule posts nothing, so takes no tag or template"
+        )
+    if not fields["skip"] and not says_what:
+        raise ConfigError(f"[{section.name}] needs a tag, a template or skip = true")
     if "tag" in section.table:
         fields["tag"] = section.string("tag")
     if "template" in section.table:
