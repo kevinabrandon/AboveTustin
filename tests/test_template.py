@@ -127,6 +127,22 @@ class TestVariables:
         unknown = template.variables(SIGHTING, PACIFIC)
         assert {unknown[k] for k in ("route", "origin", "dest", "dest_city")} == {"?"}
 
+    def test_multi_stop_route_shows_the_leg_in_progress(self):
+        # SKW4530 is over Tustin at 33.75, -117.82: between LAX and SNA, not on the first leg.
+        sfo = Airport("KSFO", "SFO", "San Francisco International", "San Francisco", 37.62, -122.38)
+        lax = Airport("KLAX", "LAX", "Los Angeles International", "Los Angeles", 33.94, -118.41)
+        sna = ROUTE.destination
+        three = replace(SIGHTING, route=Route("SKW4530", (sfo, lax, sna)))
+        v = template.variables(three, PACIFIC)
+        assert v["route"] == "LAX-SNA"
+        assert v["route_full"] == "SFO-LAX-SNA"
+        assert (v["origin"], v["dest"]) == ("LAX", "SNA")
+        assert (v["origin_city"], v["dest_city"]) == ("Los Angeles", "Santa Ana")
+        # Rules see the leg too: from the house, this aircraft came from LAX, not SFO.
+        assert Rule(origin=frozenset({"LAX"})).matches(three, T0.astimezone(PACIFIC))
+        assert not Rule(origin=frozenset({"SFO"})).matches(three, T0.astimezone(PACIFIC))
+        assert template.variables(ROUTED, PACIFIC)["route_full"] == "SMF-SNA"
+
     def test_route_in_the_template(self):
         cfg = PostConfig("#${flight} ${route} to ${dest_city}", tz=PACIFIC)
         assert template.compose(ROUTED, cfg, 300) == "#SKW4530 SMF-SNA to Santa Ana"

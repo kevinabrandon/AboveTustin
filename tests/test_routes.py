@@ -185,6 +185,19 @@ class TestPlausibility:
     def test_multi_leg_takes_the_nearest(self):
         assert self.off_km(AP_ATL, AP_ORD, AP_SNA) < 10
 
+    def test_leg_at_picks_the_leg_being_flown(self):
+        route = Route("UAL1195", (AP_ATL, AP_ORD, AP_LAX, AP_SFO))
+        leg = route.leg_at((36.0, -121.3))  # the Big Sur coast, between LAX and SFO
+        assert leg.codes == "LAX-SFO" and leg.callsign == "UAL1195"
+        # Tustin is 50 km short of LAX on the inbound leg, so that leg is nearer.
+        assert route.leg_at(TUSTIN).codes == "ORD-LAX"
+        assert route.leg_at((41.0, -87.0)).codes == "ATL-ORD"  # over Illinois
+        assert route.leg_at((36.0, -100.0)).codes == "ORD-LAX"  # over Oklahoma
+        two = Route("X", (AP_SMF, AP_SNA))
+        assert two.leg_at(TUSTIN) is two
+        one = Route("X", (AP_SNA,))
+        assert one.leg_at(TUSTIN) is one
+
     def test_lookup_rejects_an_implausible_route(self, caplog):
         doc = {
             "callsign": "UAL1577",
