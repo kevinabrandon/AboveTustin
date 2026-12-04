@@ -64,19 +64,19 @@ class TestSummary:
 
     def test_airframe_does_not_repeat_the_label(self):
         no_call = replace(CLOSEST, flight=None)
-        assert text.summary(
-            replace(SIGHTING, closest=no_call), tz=UTC, airframe=True
-        ).startswith("N12345, hex A1B2C3: 0.2 mi away")
+        assert text.summary(replace(SIGHTING, closest=no_call), tz=UTC, airframe=True).startswith(
+            "N12345, hex A1B2C3: 0.2 mi away"
+        )
         bare = replace(CLOSEST, flight=None, registration=None)
-        assert text.summary(
-            replace(SIGHTING, closest=bare), tz=UTC, airframe=True
-        ).startswith("A1B2C3: 0.2 mi away")
+        assert text.summary(replace(SIGHTING, closest=bare), tz=UTC, airframe=True).startswith(
+            "A1B2C3: 0.2 mi away"
+        )
 
     def test_airframe_leaves_out_a_tisb_address(self):
         tisb = replace(CLOSEST, hex="~a1b2c3", registration=None)
-        assert text.summary(
-            replace(SIGHTING, closest=tisb), tz=UTC, airframe=True
-        ).startswith("TEST001: 0.2 mi away")
+        assert text.summary(replace(SIGHTING, closest=tisb), tz=UTC, airframe=True).startswith(
+            "TEST001: 0.2 mi away"
+        )
 
     def test_gaps_are_left_out(self):
         bare = replace(
