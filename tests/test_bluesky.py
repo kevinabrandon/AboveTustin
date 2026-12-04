@@ -106,7 +106,7 @@ def test_post_with_image_attaches_it_with_summary_alt_text():
     assert ratio == (1280, 720)
     assert text == "SKW4530: 0.2 mi away at 1600 ft, 20:02:31 #ProbablyLanding #ADSB"
     assert image == b"\x89PNG"
-    assert alt.startswith("SKW4530: 0.2 mi away at 1,600 ft, 59.7° above the horizon")
+    assert alt.startswith("SKW4530, hex A1B2C3: 0.2 mi away at 1,600 ft, 59.7° above the horizon")
 
 
 def test_skipped_post_is_not_sent():
