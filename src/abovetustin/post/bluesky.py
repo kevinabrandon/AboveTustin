@@ -80,7 +80,7 @@ class BlueskyPoster:
         if post.image is not None:
             from atproto import models
 
-            alt = summary(post.sighting, self.post_config.tz)
+            alt = summary(post.sighting, self.post_config.tz, airframe=True)
             ratio = models.AppBskyEmbedDefs.AspectRatio(
                 width=post.image.width_px, height=post.image.height_px
             )

@@ -13,17 +13,27 @@ from abovetustin import geomath, units
 from abovetustin.tracker import Sighting
 
 
-def summary(sighting: Sighting, tz: tzinfo | None = None) -> str:
+def summary(sighting: Sighting, tz: tzinfo | None = None, airframe: bool = False) -> str:
     """One line, for example::
 
-        TEST001: 0.2 mi away at 1,600 ft, 59.7° above the horizon, heading SW at 132 mph, 20:02:31
+        TEST001 (SMF-SNA): 0.2 mi away at 1,600 ft, 59.7° above the horizon,
+        heading SW at 132 mph, 20:02:31
 
-    With a route the label becomes ``TEST001 (SMF-SNA)``. ``tz`` selects the
-    clock the time is shown in; ``None`` means local time.
+    The route joins the label when known. With ``airframe`` the label also
+    names the registration and the 24-bit address (those that are known and
+    not already the label), ``TEST001 (SMF-SNA), registration N12345, hex
+    A1B2C3: ...``, so that whoever reads the post, a person or a page that
+    shows the feed, can find the aircraft elsewhere, a photo of it for one.
+    ``tz`` selects the clock the time is shown in; ``None`` means local time.
     """
     a = sighting.closest
     q = units.Quantity
     label = a.ident if sighting.route is None else f"{a.ident} ({sighting.route.codes})"
+    if airframe:
+        if a.registration and a.registration != a.ident:
+            label += f", registration {a.registration}"
+        if not a.hex.startswith("~") and a.hex.upper() != a.ident:
+            label += f", hex {a.hex.upper()}"
     where = f"{label}: {q(a.distance_m, 'm').to('mi').magnitude:.1f} mi away"
     if a.on_ground:
         where += ", on the ground"

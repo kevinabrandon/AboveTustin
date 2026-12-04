@@ -54,6 +54,30 @@ class TestSummary:
             "heading SW at 132 mph, 20:02:31"
         )
 
+    def test_airframe_names_registration_and_address(self):
+        assert text.summary(SIGHTING, tz=UTC, airframe=True).startswith(
+            "TEST001, registration N12345, hex A1B2C3: 0.2 mi away at 1,600 ft"
+        )
+        assert text.summary(ROUTED, tz=UTC, airframe=True).startswith(
+            "TEST001 (SMF-SNA), registration N12345, hex A1B2C3: 0.2 mi away"
+        )
+
+    def test_airframe_does_not_repeat_the_label(self):
+        no_call = replace(CLOSEST, flight=None)
+        assert text.summary(
+            replace(SIGHTING, closest=no_call), tz=UTC, airframe=True
+        ).startswith("N12345, hex A1B2C3: 0.2 mi away")
+        bare = replace(CLOSEST, flight=None, registration=None)
+        assert text.summary(
+            replace(SIGHTING, closest=bare), tz=UTC, airframe=True
+        ).startswith("A1B2C3: 0.2 mi away")
+
+    def test_airframe_leaves_out_a_tisb_address(self):
+        tisb = replace(CLOSEST, hex="~a1b2c3", registration=None)
+        assert text.summary(
+            replace(SIGHTING, closest=tisb), tz=UTC, airframe=True
+        ).startswith("TEST001: 0.2 mi away")
+
     def test_gaps_are_left_out(self):
         bare = replace(
             CLOSEST,
