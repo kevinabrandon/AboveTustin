@@ -223,6 +223,65 @@ class TestPlausibility:
         )
         assert lookup.limit_m(Route("X", (AP_SNA, AP_SNA))) == 150_000.0
 
+    def test_past_end(self):
+        # Along the equator: a leg from 0° to 10° east, 1° being 111 km.
+        route = Route("X", (airport("AAAA", 0.0, 0.0), airport("BBBB", 0.0, 10.0)))
+        assert route.past_end_m((0.0, 5.0)) == 0.0
+        assert route.past_end_m((2.0, 5.0)) == 0.0  # sideways is not past the end
+        assert route.past_end_m((0.0, 12.0)) == pytest.approx(222_390, rel=1e-3)
+        assert route.past_end_m((1.0, -2.0)) == pytest.approx(222_390, rel=1e-2)
+        # A multi-stop route measures against the leg it is nearest to.
+        assert Route("X", (AP_ATL, AP_ORD, AP_SNA)).past_end_m(TUSTIN) < 10_000
+        assert Route("X", (AP_SNA,)).past_end_m(TUSTIN) == 0.0
+        assert Route("X", (AP_SNA, AP_SNA)).past_end_m(TUSTIN) == 0.0
+
+    def test_lookup_rejects_a_reused_number_behind_the_departure_end(self, caplog):
+        # The real case: an A320 called UAL1962 on approach to a regional airport,
+        # while the standing data still had UAL1962 as a 3,700 km leg out of a hub
+        # 230 km away. It was 190 km off that leg, within the 15 % such a leg is
+        # allowed, but 130 km behind the departure end. Along the equator: leg 0° to
+        # 33° east, aircraft 1.7° north and 1.2° west of the start.
+        doc = {
+            "callsign": "UAL1962",
+            "_airports": [
+                {"icao": "AAAA", "iata": "AAA", "name": "", "lat": 0.0, "lon": 0.0},
+                {"icao": "BBBB", "iata": "BBB", "name": "", "lat": 0.0, "lon": 33.0},
+            ],
+        }
+        url = "https://vrs-standing-data.adsb.lol/routes/UA/UAL1962.json"
+        lookup = RouteLookup(RouteConfig(), FakeFetch({url: doc}))
+        with caplog.at_level("INFO"):
+            assert lookup.lookup("UAL1962", (1.7, -1.2)) is None
+        assert "is 133 km beyond the ends of the leg" in caplog.text
+        assert lookup.lookup("UAL1962", (1.7, 16.0)) is not None  # mid-leg, 189 km off is fine
+        assert lookup.lookup("UAL1962", (0.5, -0.8)) is not None  # 89 km behind: departing
+
+    def test_lookup_rejects_a_route_the_aircraft_is_too_low_for(self, caplog):
+        doc = {
+            "callsign": "SKW3456",
+            "_airports": [
+                {"icao": a.icao, "iata": a.iata, "name": a.name, "lat": a.lat_deg, "lon": a.lon_deg}
+                for a in (AP_SAN, AP_SFO)
+            ],
+        }
+        url = "https://vrs-standing-data.adsb.lol/routes/SK/SKW3456.json"
+        lookup = RouteLookup(RouteConfig(), FakeFetch({url: doc}))
+        # SAN-SFO passes over Tustin, 127 km from SAN: fine at cruise, not at 2,800 ft.
+        assert lookup.lookup("SKW3456", TUSTIN, 10_668.0) is not None
+        assert lookup.lookup("SKW3456", TUSTIN) is not None  # altitude unknown: no check
+        with caplog.at_level("INFO"):
+            assert lookup.lookup("SKW3456", TUSTIN, 853.0) is None
+        assert "landing or departing" in caplog.text and "127 km away" in caplog.text
+        # 2,800 ft over Tustin on a route that uses SNA, 9 km away, is just landing.
+        doc["_airports"][0] = SNA
+        lookup = RouteLookup(RouteConfig(), FakeFetch({url: doc}))
+        assert lookup.lookup("SKW3456", TUSTIN, 853.0) is not None
+
+    def test_nearest_airport(self):
+        route = Route("X", (AP_SAN, AP_SNA, AP_SFO))
+        assert route.nearest_airport_m(TUSTIN) == pytest.approx(9_000, abs=1_500)
+        assert Route("X", (AP_SAN,)).nearest_airport_m(TUSTIN) == pytest.approx(127_000, rel=0.03)
+
 
 class TestFetchJson:
     def test_404_is_none(self, monkeypatch):

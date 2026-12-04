@@ -291,7 +291,9 @@ def _enrich(routes: RouteLookup | None, airlines: AirlineDirectory | None) -> En
         route = (
             None
             if routes is None
-            else routes.lookup(closest.flight, (closest.lat_deg, closest.lon_deg))
+            else routes.lookup(
+                closest.flight, (closest.lat_deg, closest.lon_deg), closest.altitude_m
+            )
         )
         operator = None if airlines is None else airlines.name(closest.flight)
         return replace(sighting, route=route, operator=operator)
