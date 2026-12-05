@@ -28,6 +28,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from abovetustin import __version__
+from abovetustin.aircraft import Aircraft
 from abovetustin.route import Airport, Route
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,8 @@ class AeroApiError(Exception):
 
 
 class AeroApi:
+    name = SOURCE
+
     def __init__(
         self,
         config: AeroApiConfig,
@@ -73,6 +76,10 @@ class AeroApi:
         self._day: str | None = None
         self._calls_today = 0
         self._stopped_today = False
+
+    def route_for(self, aircraft: Aircraft) -> Route | None:
+        """The ``route_chain.RouteSource`` face of :meth:`lookup`."""
+        return self.lookup(aircraft.flight, aircraft.registration, aircraft.observed_at)
 
     def lookup(
         self, callsign: str | None, registration: str | None, observed_at: datetime

@@ -92,14 +92,23 @@ image_dir = "~/.local/share/abovetustin/images"
 [render.toggles]
 
 [routes]
-# Look up where each flight came from and is going, by callsign. Fills ${route},
-# ${origin}, ${dest} and friends, and the origin/destination rules. Asked first
-# is the route API tar1090 uses (fed and corrected by tar1090 users, and what
-# the map in the image shows); its terms ask for plain http, non-commercial use
-# and a User-Agent with a way to contact you, which is what `contact` is for.
-# Set routeset_url = "" to skip it. When it has nothing, the standing data
-# Virtual Radar Server maintains, as served by adsb.lol.
+# Look up where each flight came from and is going. Fills ${route}, ${origin},
+# ${dest} and friends, ${route_source}, and the route rules. The sources, asked
+# in the order listed until one has a believable answer:
+#   "adsb.im"        the route API tar1090 uses (fed and corrected by tar1090
+#                    users, and what the map in the image shows); by callsign.
+#                    Its terms ask for plain http, non-commercial use and a
+#                    User-Agent with a way to contact you: that is `contact`.
+#   "standing-data"  the schedule table Virtual Radar Server maintains, served
+#                    by adsb.lol; by callsign.
+#   "flightaware"    FlightAware's AeroAPI, the filed flight plan for this very
+#                    flight, registrations included; billed per lookup, needs
+#                    the [aeroapi] section below.
+# Any of them, in any order, or none (order = []). Left out, every source that
+# is configured is asked, in the order above: the free ones first, the paid
+# one for what they missed.
 enabled = true
+# order = ["adsb.im", "standing-data", "flightaware"]
 routeset_url = "http://adsb.im/api/0/routeset"
 contact = "https://github.com/kevinabrandon/AboveTustin"
 url = "https://vrs-standing-data.adsb.lol/routes/{prefix}/{callsign}.json"
@@ -162,7 +171,8 @@ hashtags = ["#ADSB", "#readsb"]
 # elevation_min_deg/max_deg, heading_min_deg/max_deg (may wrap through north),
 # hours ("23:00-07:00", may cross midnight), weekdays (["sat", "sun"]),
 # anonymous, on_ground, military, interesting, desc_known, year_known and
-# route_known (true/false), origin and destination (lists of airport codes,
+# route_known (true/false), route_source (a list of the [routes] source names
+# the route may have come from), origin and destination (lists of airport codes,
 # ICAO or IATA), type (ICAO type designators), category (A7 or helicopter,
 # light, large, heavy, glider, ...), desc_contains and operator_contains
 # (case-insensitive substrings of the long type name, or of the airline or
@@ -203,6 +213,12 @@ speed_max = "500 mph"
 [[post.rules]]
 tag = "#FlyingFast"
 speed_min = "500 mph"
+
+# [[post.rules]]
+# # Credit the paid source when it was the one that knew. Rules are tried in
+# # order, so this goes before the general route_known rule below.
+# route_source = ["flightaware"]
+# template = "#${flight} ${route} : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}. #AeroAPI"
 
 [[post.rules]]
 # When the route is known, say it. The first matching rule with a template wins.

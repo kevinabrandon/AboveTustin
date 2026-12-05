@@ -126,6 +126,10 @@ class TestVariables:
         assert (v["origin_city"], v["dest_city"]) == ("Sacramento", "Santa Ana")
         unknown = template.variables(SIGHTING, PACIFIC)
         assert {unknown[k] for k in ("route", "origin", "dest", "dest_city")} == {"?"}
+        assert v["route_source"] == "?"  # the fixture's route records no source
+        paid = replace(SIGHTING, route=replace(ROUTE, source="flightaware"))
+        assert template.variables(paid, PACIFIC)["route_source"] == "flightaware"
+        assert unknown["route_source"] == "?"
 
     def test_multi_stop_route_shows_the_leg_in_progress(self):
         # SKW4530 is over Tustin at 33.75, -117.82: between LAX and SNA, not on the first leg.
@@ -293,6 +297,14 @@ class TestRules:
         assert not self.match(route_known=True)
         assert Rule(route_known=True).matches(ROUTED, self.LOCAL)
         assert not Rule(route_known=False).matches(ROUTED, self.LOCAL)
+
+    def test_route_source(self):
+        paid = replace(SIGHTING, route=replace(ROUTE, source="flightaware"))
+        assert Rule(route_sources=("flightaware",)).matches(paid, self.LOCAL)
+        assert Rule(route_sources=("adsb.im", "flightaware")).matches(paid, self.LOCAL)
+        assert not Rule(route_sources=("adsb.im",)).matches(paid, self.LOCAL)
+        assert not Rule(route_sources=("flightaware",)).matches(ROUTED, self.LOCAL)  # unrecorded
+        assert not self.match(route_sources=("flightaware",))  # no route at all
 
     def test_origin_and_destination_codes(self):
         assert Rule(destination=frozenset({"SNA"})).matches(ROUTED, self.LOCAL)

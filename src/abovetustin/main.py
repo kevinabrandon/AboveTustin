@@ -24,7 +24,14 @@ from abovetustin.source import readsb
 from abovetustin.source.aeroapi import AeroApi
 from abovetustin.source.airlines import AirlineDirectory
 from abovetustin.source.photos import PhotoConfig, PhotoLookup
-from abovetustin.source.routes import RouteLookup
+from abovetustin.source.route_chain import Plausibility, RouteChain, RouteSource
+from abovetustin.source.routes import (
+    FLIGHTAWARE,
+    ROUTE_API,
+    STANDING_DATA,
+    RouteApiSource,
+    StandingDataSource,
+)
 from abovetustin.tracker import Sighting, Tracker
 
 log = logging.getLogger("abovetustin")
@@ -173,9 +180,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return readsb.fetch(cfg.source.url, cfg.receiver, cfg.source.timeout_s)
 
     enrich = _enrich(
-        None if cfg.routes is None else RouteLookup(cfg.routes),
+        _route_chain(cfg),
         None if cfg.airlines is None else AirlineDirectory.load(cfg.airlines),
-        None if cfg.aeroapi is None else AeroApi(cfg.aeroapi),
     )
 
     def skip(sighting: Sighting) -> str | None:
@@ -259,13 +265,13 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
         log.info("airlines: %d known, from %s", len(airlines), cfg.airlines.path)
     log.info(
         "config ok: alarm zone %.1f km / %.0f°, %d post rules, %d webhook(s), rendering %s, "
-        "route lookup %s",
+        "route sources: %s",
         cfg.tracker.distance_alarm_m / 1000,
         cfg.tracker.elevation_alarm_deg,
         len(cfg.post.rules),
         len(cfg.webhooks),
         "on" if cfg.render else "off",
-        "on" if cfg.routes else "off",
+        ", ".join(cfg.routes.order) if cfg.routes and cfg.routes.order else "none",
     )
     if verbose and cfg.webhooks and cfg.log_path.exists():
         last = list(read(cfg.log_path))[-1:]
@@ -294,31 +300,38 @@ def _compose(cfg: config_module.Config, last: int) -> int:
     return 0
 
 
-def _enrich(
-    routes: RouteLookup | None,
-    airlines: AirlineDirectory | None,
-    aeroapi: AeroApi | None = None,
-) -> Enrich:
-    """Attach what the callsign tells us: its route, checked against where
-    the aircraft actually was, and the airline flying it. The free route
-    source goes first; FlightAware, which bills per lookup, only answers
-    for what it missed."""
+def _route_chain(cfg: config_module.Config) -> RouteChain | None:
+    """The route sources the config lists, in its order; None when route
+    lookup is off. The config has already checked that each named source
+    is configured."""
+    if cfg.routes is None:
+        return None
+    sources: list[RouteSource] = []
+    for name in cfg.routes.order:
+        if name == ROUTE_API:
+            sources.append(RouteApiSource(cfg.routes))
+        elif name == STANDING_DATA:
+            sources.append(StandingDataSource(cfg.routes))
+        elif name == FLIGHTAWARE and cfg.aeroapi is not None:
+            sources.append(AeroApi(cfg.aeroapi))
+        else:
+            raise ValueError(f"unknown or unconfigured route source {name!r}")
+    r = cfg.routes
+    plausibility = Plausibility(
+        r.max_off_route_m, r.max_past_end_m, r.low_altitude_m, r.terminal_radius_m
+    )
+    return RouteChain(sources, plausibility)
+
+
+def _enrich(routes: RouteChain | None, airlines: AirlineDirectory | None) -> Enrich:
+    """Attach what the callsign tells us: its route, from the first source in
+    the chain with a believable answer, and the airline flying it."""
 
     def enrich(sighting: Sighting) -> Sighting:
         closest = sighting.closest
         if closest.is_anonymous:
             return sighting
-        route = (
-            None
-            if routes is None
-            else routes.lookup(
-                closest.flight, (closest.lat_deg, closest.lon_deg), closest.altitude_m
-            )
-        )
-        if route is None and aeroapi is not None:
-            route = aeroapi.lookup(closest.flight, closest.registration, closest.observed_at)
-            if route is not None:
-                log.info("route %s for %s from FlightAware", route.codes, closest.ident)
+        route = None if routes is None else routes.route_for(closest)
         operator = None if airlines is None else airlines.name(closest.flight)
         return replace(sighting, route=route, operator=operator)
 
