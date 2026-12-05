@@ -92,10 +92,16 @@ image_dir = "~/.local/share/abovetustin/images"
 [render.toggles]
 
 [routes]
-# Look up where each flight came from and is going, by callsign, in the
-# standing data Virtual Radar Server maintains, as served by adsb.lol. Fills
-# ${route}, ${origin}, ${dest} and friends, and the origin/destination rules.
+# Look up where each flight came from and is going, by callsign. Fills ${route},
+# ${origin}, ${dest} and friends, and the origin/destination rules. Asked first
+# is the route API tar1090 uses (fed and corrected by tar1090 users, and what
+# the map in the image shows); its terms ask for plain http, non-commercial use
+# and a User-Agent with a way to contact you, which is what `contact` is for.
+# Set routeset_url = "" to skip it. When it has nothing, the standing data
+# Virtual Radar Server maintains, as served by adsb.lol.
 enabled = true
+routeset_url = "http://adsb.im/api/0/routeset"
+contact = "https://github.com/kevinabrandon/AboveTustin"
 url = "https://vrs-standing-data.adsb.lol/routes/{prefix}/{callsign}.json"
 timeout = "10 s"
 # How long an answer is remembered, so a callsign that passes twice costs one request.
