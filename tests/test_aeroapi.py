@@ -100,6 +100,37 @@ ANSWER = {"flights": [flight("N222RD", off=-40)]}
 
 
 class TestLookup:
+    def test_route_for_an_aircraft_takes_its_callsign_registration_and_time(self):
+        from abovetustin.aircraft import Aircraft
+
+        aircraft = Aircraft(
+            hex="a1b2c3",
+            flight=None,
+            registration="N222RD",
+            aircraft_type="C182",
+            lat_deg=33.75,
+            lon_deg=-117.82,
+            altitude_m=600.0,
+            on_ground=False,
+            ground_speed_m_per_s=60.0,
+            track_deg=90.0,
+            vertical_rate_m_per_s=0.0,
+            squawk="1200",
+            rssi_db=-9.0,
+            seen_s=0.1,
+            seen_pos_s=0.2,
+            distance_m=1500.0,
+            bearing_deg=10.0,
+            elevation_deg=20.0,
+            observed_at=T,
+        )
+        fetch = FakeFetch(ANSWER)
+        api = AeroApi(AeroApiConfig(api_key="k"), fetch)
+        route = api.route_for(aircraft)
+        assert route is not None and route.codes == "FUL-LAX" and route.source == "flightaware"
+        assert api.name == "flightaware"
+        assert "flights/N222RD?ident_type=registration" in fetch.calls[0][0]
+
     def test_registration_and_designator_idents(self):
         fetch = FakeFetch(ANSWER)
         api = AeroApi(AeroApiConfig(api_key="k"), fetch)

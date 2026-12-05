@@ -1,12 +1,16 @@
 import json
 import os
+from datetime import UTC, datetime
 from urllib.error import HTTPError
 
 import pytest
 
+from abovetustin.aircraft import Aircraft
 from abovetustin.route import Airport, Route
 from abovetustin.source import routes
-from abovetustin.source.routes import RouteConfig, RouteLookup
+from abovetustin.source.routes import RouteApiSource, RouteConfig, StandingDataSource
+
+T0 = datetime(2026, 12, 4, 19, 46, tzinfo=UTC)
 
 
 def airport(icao: str, lat_deg: float, lon_deg: float) -> Airport:
@@ -22,7 +26,6 @@ AP_SMF = airport("KSMF", 38.6954, -121.591)
 AP_SAN = airport("KSAN", 32.7336, -117.19)
 AP_PHX = airport("KPHX", 33.4343, -112.012)
 AP_LAS = airport("KLAS", 36.08, -115.152)
-AP_SEA = airport("KSEA", 47.449, -122.309)
 AP_ATL = airport("KATL", 33.6367, -84.4281)
 AP_ORD = airport("KORD", 41.9786, -87.9048)
 
@@ -60,6 +63,30 @@ DOCUMENT = {
 }
 
 
+def plane(callsign: str | None, position: tuple[float, float] = TUSTIN) -> Aircraft:
+    return Aircraft(
+        hex="a1b2c3",
+        flight=callsign,
+        registration="N8325D",
+        aircraft_type="B737",
+        lat_deg=position[0],
+        lon_deg=position[1],
+        altitude_m=3000.0,
+        on_ground=False,
+        ground_speed_m_per_s=120.0,
+        track_deg=180.0,
+        vertical_rate_m_per_s=0.0,
+        squawk="2200",
+        rssi_db=-8.1,
+        seen_s=0.1,
+        seen_pos_s=0.2,
+        distance_m=5000.0,
+        bearing_deg=90.0,
+        elevation_deg=30.0,
+        observed_at=T0,
+    )
+
+
 class TestParse:
     def test_two_airports(self):
         route = routes.parse(DOCUMENT)
@@ -73,6 +100,7 @@ class TestParse:
         )
         assert route.origin.code == "SMF" and route.destination.code == "SNA"
         assert route.codes == "SMF-SNA"
+        assert routes.parse(DOCUMENT, "adsb.im").source == "adsb.im"
 
     def test_airport_without_iata_falls_back_to_icao(self):
         field = dict(SNA, iata="", icao="L52")
@@ -111,41 +139,41 @@ class FakeFetch:
 
 
 SWA503_URL = "https://vrs-standing-data.adsb.lol/routes/SW/SWA503.json"
+ROUTESET_URL = "http://adsb.im/api/0/routeset"
 
 
-class TestLookup:
+class TestStandingData:
     def test_fills_in_the_url_and_parses(self):
         fetch = FakeFetch({SWA503_URL: DOCUMENT})
-        lookup = RouteLookup(RouteConfig(routeset_url=""), fetch)
-        route = lookup.lookup("SWA503 ")
+        route = StandingDataSource(RouteConfig(), fetch).route_for(plane("SWA503 "))
         assert route is not None and route.codes == "SMF-SNA"
-        assert fetch.calls == [SWA503_URL]
+        assert route.source == "standing-data" == StandingDataSource.name
+        assert fetch.calls == [SWA503_URL] and fetch.bodies == [None]
 
     def test_answers_are_cached_until_they_expire(self):
         clock = [0.0]
         fetch = FakeFetch({SWA503_URL: DOCUMENT})
-        config = RouteConfig(routeset_url="", cache_s=100.0)
-        lookup = RouteLookup(config, fetch, clock=lambda: clock[0])
-        lookup.lookup("SWA503")
+        source = StandingDataSource(RouteConfig(cache_s=100.0), fetch, clock=lambda: clock[0])
+        source.route_for(plane("SWA503"))
         clock[0] = 99.0
-        lookup.lookup("SWA503")
+        source.route_for(plane("SWA503"))
         assert len(fetch.calls) == 1
         clock[0] = 100.0
-        lookup.lookup("SWA503")
+        source.route_for(plane("SWA503"))
         assert len(fetch.calls) == 2
 
     def test_unknown_callsign_is_cached_too(self):
         url = "https://vrs-standing-data.adsb.lol/routes/SW/SWA9999.json"
         fetch = FakeFetch({url: None})
-        lookup = RouteLookup(RouteConfig(routeset_url=""), fetch)
-        assert lookup.lookup("SWA9999") is None
-        assert lookup.lookup("SWA9999") is None
+        source = StandingDataSource(RouteConfig(), fetch)
+        assert source.route_for(plane("SWA9999")) is None
+        assert source.route_for(plane("SWA9999")) is None
         assert fetch.calls == [url]
 
     @pytest.mark.parametrize("callsign", [None, "", "N805FA", "TEST", "1234", "SWA503X9"])
     def test_only_flight_numbers_are_looked_up(self, callsign):
         fetch = FakeFetch({})
-        assert RouteLookup(RouteConfig(routeset_url=""), fetch).lookup(callsign) is None
+        assert StandingDataSource(RouteConfig(), fetch).route_for(plane(callsign)) is None
         assert fetch.calls == []
 
     @pytest.mark.parametrize("callsign", ["SWA503", "SKW5351", "EJA462", "BA2", "AAL1234A"])
@@ -154,57 +182,47 @@ class TestLookup:
 
     def test_failure_is_logged_not_raised_and_not_cached(self, caplog):
         fetch = FakeFetch({SWA503_URL: OSError("boom")})
-        lookup = RouteLookup(RouteConfig(routeset_url=""), fetch)
+        source = StandingDataSource(RouteConfig(), fetch)
         with caplog.at_level("WARNING"):
-            assert lookup.lookup("SWA503") is None
-            assert lookup.lookup("SWA503") is None
+            assert source.route_for(plane("SWA503")) is None
+            assert source.route_for(plane("SWA503")) is None
         assert len(fetch.calls) == 2
-        assert "route lookup for SWA503 failed: boom" in caplog.text
-
-
-ROUTESET_URL = "http://adsb.im/api/0/routeset"
+        assert "standing-data lookup for SWA503 failed: boom" in caplog.text
 
 
 class TestRouteApi:
-    def test_asked_first_with_the_rounded_position(self):
+    def test_posts_the_callsign_with_the_rounded_position(self):
         fetch = FakeFetch({ROUTESET_URL: [DOCUMENT]})
-        lookup = RouteLookup(RouteConfig(), fetch)
-        route = lookup.lookup("SWA503", TUSTIN)
+        route = RouteApiSource(RouteConfig(), fetch).route_for(plane("SWA503"))
         assert route is not None and route.codes == "SMF-SNA"
-        assert route.source == "adsb.im"
+        assert route.source == "adsb.im" == RouteApiSource.name
         assert fetch.calls == [ROUTESET_URL]
         assert fetch.bodies == [{"planes": [{"callsign": "SWA503", "lat": 33.75, "lng": -117.83}]}]
 
     def test_without_a_position_sends_the_callsign_alone(self):
         fetch = FakeFetch({ROUTESET_URL: [DOCUMENT]})
-        assert RouteLookup(RouteConfig(), fetch).lookup("SWA503") is not None
+        assert RouteApiSource(RouteConfig(), fetch).lookup("SWA503") is not None
         assert fetch.bodies == [{"planes": [{"callsign": "SWA503"}]}]
 
     @pytest.mark.parametrize("answer", [[], [None], [{}], {"detail": "nope"}, None])
-    def test_nothing_from_the_api_falls_back_to_the_standing_data(self, answer):
-        fetch = FakeFetch({ROUTESET_URL: answer, SWA503_URL: DOCUMENT})
-        route = RouteLookup(RouteConfig(), fetch).lookup("SWA503", TUSTIN)
-        assert route is not None and route.codes == "SMF-SNA"
-        assert route.source == "standing-data"
-        assert fetch.calls == [ROUTESET_URL, SWA503_URL]
+    def test_nothing_from_the_api_is_no_route(self, answer):
+        fetch = FakeFetch({ROUTESET_URL: answer})
+        assert RouteApiSource(RouteConfig(), fetch).route_for(plane("SWA503")) is None
 
-    def test_api_failure_is_logged_and_falls_back(self, caplog):
-        fetch = FakeFetch({ROUTESET_URL: OSError("down"), SWA503_URL: DOCUMENT})
+    def test_failure_is_logged_not_raised(self, caplog):
+        fetch = FakeFetch({ROUTESET_URL: OSError("down")})
         with caplog.at_level("WARNING"):
-            route = RouteLookup(RouteConfig(), fetch).lookup("SWA503", TUSTIN)
-        assert route is not None and route.codes == "SMF-SNA"
-        assert "route API lookup for SWA503 failed: down" in caplog.text
+            assert RouteApiSource(RouteConfig(), fetch).route_for(plane("SWA503")) is None
+        assert "adsb.im lookup for SWA503 failed: down" in caplog.text
 
-    def test_the_apis_own_doubt_is_final(self, caplog):
-        doubted = dict(DOCUMENT, plausible=False)
-        fetch = FakeFetch({ROUTESET_URL: [doubted], SWA503_URL: DOCUMENT})
-        lookup = RouteLookup(RouteConfig(), fetch)
+    def test_the_apis_own_doubt_is_no_route_and_is_remembered(self, caplog):
+        fetch = FakeFetch({ROUTESET_URL: [dict(DOCUMENT, plausible=False)]})
+        source = RouteApiSource(RouteConfig(), fetch)
         with caplog.at_level("INFO"):
-            assert lookup.lookup("SWA503", TUSTIN) is None
+            assert source.route_for(plane("SWA503")) is None
         assert "route SMF-SNA for SWA503: the route API itself doubts it" in caplog.text
-        assert fetch.calls == [ROUTESET_URL]  # no second opinion from the standing data
-        assert lookup.lookup("SWA503", TUSTIN) is None
-        assert len(fetch.calls) == 1  # and the answer is remembered
+        assert source.route_for(plane("SWA503")) is None
+        assert len(fetch.calls) == 1
 
     def test_user_agent_names_the_contact(self):
         assert routes.user_agent("https://example.org/me") == (
@@ -213,7 +231,7 @@ class TestRouteApi:
         assert routes.user_agent("") == f"abovetustin/{routes.__version__}"
 
 
-class TestPlausibility:
+class TestGeometry:
     def off_km(self, *airports):
         return Route("X", airports).off_route_m(TUSTIN, 150_000.0) / 1000
 
@@ -240,17 +258,6 @@ class TestPlausibility:
     def test_multi_leg_takes_the_nearest(self):
         assert self.off_km(AP_ATL, AP_ORD, AP_SNA) < 10
 
-    def test_airports_without_coordinates(self):
-        unknown = Airport("KFUL", "FUL", "Fullerton Municipal", "", None, None)
-        # A route the geometry cannot judge is taken at its word.
-        assert Route("X", (unknown, AP_LAX)).off_route_m(TUSTIN, 0.0) == 0.0
-        assert Route("X", (unknown,)).off_route_m(TUSTIN, 0.0) == 0.0
-        # Only the measurable legs of a multi-stop route take part.
-        three = Route("X", (unknown, AP_LAX, AP_SFO))
-        assert three.off_route_m(TUSTIN, 150_000.0) / 1000 < 30  # the LAX-SFO leg
-        assert three.leg_at(TUSTIN).codes == "LAX-SFO"
-        assert Route("X", (unknown, unknown, unknown)).leg_at(TUSTIN).codes == "FUL-FUL-FUL"
-
     def test_leg_at_picks_the_leg_being_flown(self):
         route = Route("UAL1195", (AP_ATL, AP_ORD, AP_LAX, AP_SFO))
         leg = route.leg_at((36.0, -121.3))  # the Big Sur coast, between LAX and SFO
@@ -264,31 +271,6 @@ class TestPlausibility:
         one = Route("X", (AP_SNA,))
         assert one.leg_at(TUSTIN) is one
 
-    def test_lookup_rejects_an_implausible_route(self, caplog):
-        doc = {
-            "callsign": "UAL1577",
-            "_airports": [
-                {"icao": a.icao, "iata": a.iata, "name": a.name, "lat": a.lat_deg, "lon": a.lon_deg}
-                for a in (AP_ATL, AP_ORD)
-            ],
-        }
-        url = "https://vrs-standing-data.adsb.lol/routes/UA/UAL1577.json"
-        lookup = RouteLookup(RouteConfig(routeset_url=""), FakeFetch({url: doc}))
-        with caplog.at_level("INFO"):
-            assert lookup.lookup("UAL1577", TUSTIN) is None
-        assert "not this aircraft's route" in caplog.text
-        assert lookup.lookup("UAL1577") is not None  # no position, no check
-        assert lookup.lookup("UAL1577", (41.0, -87.0)) is not None  # over Illinois
-
-    def test_limit_grows_with_the_leg(self):
-        lookup = RouteLookup(RouteConfig(max_off_route_m=150_000.0), FakeFetch({}))
-        assert lookup.limit_m(Route("X", (AP_SNA, AP_SFO))) == 150_000.0
-        assert lookup.limit_m(Route("X", (AP_ATL, AP_ORD))) == 150_000.0
-        assert lookup.limit_m(Route("X", (AP_LAX, AP_SEA))) == pytest.approx(
-            0.15 * 1_537_000, rel=0.02
-        )
-        assert lookup.limit_m(Route("X", (AP_SNA, AP_SNA))) == 150_000.0
-
     def test_past_end(self):
         # Along the equator: a leg from 0° to 10° east, 1° being 111 km.
         route = Route("X", (airport("AAAA", 0.0, 0.0), airport("BBBB", 0.0, 10.0)))
@@ -300,48 +282,6 @@ class TestPlausibility:
         assert Route("X", (AP_ATL, AP_ORD, AP_SNA)).past_end_m(TUSTIN) < 10_000
         assert Route("X", (AP_SNA,)).past_end_m(TUSTIN) == 0.0
         assert Route("X", (AP_SNA, AP_SNA)).past_end_m(TUSTIN) == 0.0
-
-    def test_lookup_rejects_a_reused_number_behind_the_departure_end(self, caplog):
-        # The real case: an A320 called UAL1962 on approach to a regional airport,
-        # while the standing data still had UAL1962 as a 3,700 km leg out of a hub
-        # 230 km away. It was 190 km off that leg, within the 15 % such a leg is
-        # allowed, but 130 km behind the departure end. Along the equator: leg 0° to
-        # 33° east, aircraft 1.7° north and 1.2° west of the start.
-        doc = {
-            "callsign": "UAL1962",
-            "_airports": [
-                {"icao": "AAAA", "iata": "AAA", "name": "", "lat": 0.0, "lon": 0.0},
-                {"icao": "BBBB", "iata": "BBB", "name": "", "lat": 0.0, "lon": 33.0},
-            ],
-        }
-        url = "https://vrs-standing-data.adsb.lol/routes/UA/UAL1962.json"
-        lookup = RouteLookup(RouteConfig(routeset_url=""), FakeFetch({url: doc}))
-        with caplog.at_level("INFO"):
-            assert lookup.lookup("UAL1962", (1.7, -1.2)) is None
-        assert "is 133 km beyond the ends of the leg" in caplog.text
-        assert lookup.lookup("UAL1962", (1.7, 16.0)) is not None  # mid-leg, 189 km off is fine
-        assert lookup.lookup("UAL1962", (0.5, -0.8)) is not None  # 89 km behind: departing
-
-    def test_lookup_rejects_a_route_the_aircraft_is_too_low_for(self, caplog):
-        doc = {
-            "callsign": "SKW3456",
-            "_airports": [
-                {"icao": a.icao, "iata": a.iata, "name": a.name, "lat": a.lat_deg, "lon": a.lon_deg}
-                for a in (AP_SAN, AP_SFO)
-            ],
-        }
-        url = "https://vrs-standing-data.adsb.lol/routes/SK/SKW3456.json"
-        lookup = RouteLookup(RouteConfig(routeset_url=""), FakeFetch({url: doc}))
-        # SAN-SFO passes over Tustin, 127 km from SAN: fine at cruise, not at 2,800 ft.
-        assert lookup.lookup("SKW3456", TUSTIN, 10_668.0) is not None
-        assert lookup.lookup("SKW3456", TUSTIN) is not None  # altitude unknown: no check
-        with caplog.at_level("INFO"):
-            assert lookup.lookup("SKW3456", TUSTIN, 853.0) is None
-        assert "landing or departing" in caplog.text and "127 km away" in caplog.text
-        # 2,800 ft over Tustin on a route that uses SNA, 9 km away, is just landing.
-        doc["_airports"][0] = SNA
-        lookup = RouteLookup(RouteConfig(routeset_url=""), FakeFetch({url: doc}))
-        assert lookup.lookup("SKW3456", TUSTIN, 853.0) is not None
 
     def test_nearest_airport(self):
         route = Route("X", (AP_SAN, AP_SNA, AP_SFO))
@@ -429,5 +369,6 @@ class TestFetchJson:
     reason="set ABOVETUSTIN_LIVE_ROUTES=1 to hit adsb.im and adsb.lol",
 )
 def test_live_lookup():
-    route = RouteLookup(RouteConfig()).lookup("SWA503")
-    assert route is not None and len(route.airports) >= 2
+    for source in (RouteApiSource(RouteConfig()), StandingDataSource(RouteConfig())):
+        route = source.lookup("SWA503")
+        assert route is not None and len(route.airports) >= 2

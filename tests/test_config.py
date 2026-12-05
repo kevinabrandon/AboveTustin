@@ -85,6 +85,7 @@ def test_example_file_parses():
     assert cfg.post.rules[9].destination == frozenset({"SNA"})
     assert cfg.post.rules[10].origin == frozenset({"SNA"})
     assert cfg.routes is not None
+    assert cfg.routes.order == ("adsb.im", "standing-data")  # [aeroapi] is commented out
     assert cfg.routes.routeset_url == "http://adsb.im/api/0/routeset"
     assert cfg.routes.contact == "https://github.com/kevinabrandon/AboveTustin"
     assert cfg.routes.url.startswith("https://vrs-standing-data.adsb.lol/")
@@ -275,6 +276,50 @@ class TestRoutesSection:
         cfg = config.parse(MINIMAL + '[routes]\nrouteset_url = ""\ncontact = "mailto:me@x.y"\n')
         assert cfg.routes is not None
         assert (cfg.routes.routeset_url, cfg.routes.contact) == ("", "mailto:me@x.y")
+
+    def test_default_order_is_every_configured_source_free_ones_first(self):
+        assert config.parse(MINIMAL).routes.order == ("adsb.im", "standing-data")
+        with_paid = config.parse(MINIMAL + '[aeroapi]\napi_key = "k"\n')
+        assert with_paid.routes.order == ("adsb.im", "standing-data", "flightaware")
+        off = config.parse(MINIMAL + '[aeroapi]\napi_key = "k"\nenabled = false\n')
+        assert off.routes.order == ("adsb.im", "standing-data")
+        no_api = config.parse(MINIMAL + '[routes]\nrouteset_url = ""\n')
+        assert no_api.routes.order == ("standing-data",)
+
+    def test_order_is_taken_as_written(self):
+        cfg = config.parse(
+            MINIMAL + '[routes]\norder = ["flightaware", "adsb.im"]\n[aeroapi]\napi_key = "k"\n'
+        )
+        assert cfg.routes.order == ("flightaware", "adsb.im")
+        assert config.parse(MINIMAL + "[routes]\norder = []\n").routes.order == ()
+
+    @pytest.mark.parametrize(
+        ("body", "message"),
+        [
+            ('order = ["adsb.lol"]', r"order: unknown source\(s\) adsb.lol; the sources are"),
+            ('order = ["adsb.im", "adsb.im"]', "order lists a source twice"),
+            (
+                'order = ["flightaware"]',
+                r"order names flightaware, which needs an \[aeroapi\] section with api_key",
+            ),
+            (
+                'order = ["adsb.im"]\nrouteset_url = ""',
+                "order names adsb.im, which needs a routeset_url",
+            ),
+            ('order = "adsb.im"', "order must be a list of strings"),
+        ],
+    )
+    def test_order_rejected(self, body, message):
+        with pytest.raises(config.ConfigError, match=message):
+            config.parse(MINIMAL + "[routes]\n" + body + "\n")
+
+    def test_rule_route_source(self):
+        cfg = config.parse(
+            MINIMAL + '[[post.rules]]\ntag = "#AeroAPI"\nroute_source = ["flightaware"]\n'
+        )
+        assert cfg.post.rules[0].route_sources == ("flightaware",)
+        with pytest.raises(config.ConfigError, match="route_source: unknown fr24; the sources are"):
+            config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_source = ["fr24"]\n')
 
     def test_airlines_can_be_disabled_and_configured(self):
         assert config.parse(MINIMAL + "[airlines]\nenabled = false\n").airlines is None

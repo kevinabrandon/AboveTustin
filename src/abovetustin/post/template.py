@@ -64,6 +64,7 @@ VARIABLES = {
     "dest": "where this leg is going, as an IATA code (else ICAO), if known",
     "dest_icao": "the destination's ICAO code, if known",
     "dest_city": "the city the destination airport serves, if known",
+    "route_source": "which source knew the route: adsb.im, standing-data or flightaware",
 }
 
 UNKNOWN = "?"
@@ -157,6 +158,8 @@ class Rule:
     year_max: int | None = None
     #: Whether the callsign's route was found.
     route_known: bool | None = None
+    #: Source names (``flightaware``); the route must have come from one of them.
+    route_sources: tuple[str, ...] = ()
     #: Airport codes, ICAO or IATA; the flight's origin (destination) must be one of them.
     origin: frozenset[str] = frozenset()
     destination: frozenset[str] = frozenset()
@@ -191,6 +194,8 @@ class Rule:
             ),
             _within(a.year, self.year_min, self.year_max),
             self.route_known is None or (sighting.route is not None) == self.route_known,
+            not self.route_sources
+            or (sighting.route is not None and sighting.route.source in self.route_sources),
             _airport_in(None if leg is None else leg.origin, self.origin),
             _airport_in(None if leg is None else leg.destination, self.destination),
         )
@@ -265,6 +270,7 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "dest": UNKNOWN if dest is None else dest.code,
         "dest_icao": UNKNOWN if dest is None else dest.icao,
         "dest_city": UNKNOWN if dest is None or not dest.location else dest.location,
+        "route_source": route.source if route is not None and route.source else UNKNOWN,
     }
 
 

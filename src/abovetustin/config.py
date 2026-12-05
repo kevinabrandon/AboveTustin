@@ -35,7 +35,16 @@ from abovetustin.source.aeroapi import AeroApiConfig
 from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
 from abovetustin.source.airlines import AirlineConfig
-from abovetustin.source.routes import DEFAULT_CONTACT, DEFAULT_ROUTESET_URL, RouteConfig
+from abovetustin.source.routes import (
+    DEFAULT_CONTACT,
+    DEFAULT_ORDER,
+    DEFAULT_ROUTESET_URL,
+    FLIGHTAWARE,
+    KNOWN_SOURCES,
+    ROUTE_API,
+    STANDING_DATA,
+    RouteConfig,
+)
 from abovetustin.source.routes import DEFAULT_URL as DEFAULT_ROUTES_URL
 from abovetustin.tracker import TrackerConfig
 
@@ -78,6 +87,7 @@ _RULE_LISTS = {
     "category": "categories",
     "desc_contains": "desc_contains",
     "operator_contains": "operator_contains",
+    "route_source": "route_sources",
 }
 _RULE_YEARS = ("year_min", "year_max")
 _RULE_KEYS = (
@@ -163,6 +173,7 @@ def parse(text: str) -> Config:
 
     rules = tuple(_rule(post, i, raw) for i, raw in enumerate(post.tables("rules")))
     webhooks = tuple(_webhook(post, i, raw, rules) for i, raw in enumerate(post.tables("webhooks")))
+    has_aeroapi = bool(aeroapi.table) and aeroapi.boolean("enabled", True)
 
     return Config(
         receiver=(receiver.number("latitude_deg"), receiver.number("longitude_deg")),
@@ -206,21 +217,7 @@ def parse(text: str) -> Config:
             else None
         ),
         image_dir=Path(render.string("image_dir", str(DEFAULT_IMAGE_DIR))).expanduser(),
-        routes=(
-            RouteConfig(
-                routeset_url=routes.string("routeset_url", DEFAULT_ROUTESET_URL),
-                url=routes.string("url", DEFAULT_ROUTES_URL),
-                contact=routes.string("contact", DEFAULT_CONTACT),
-                timeout_s=routes.quantity("timeout", "s", "10 s"),
-                cache_s=routes.quantity("cache", "s", "6 h"),
-                max_off_route_m=routes.quantity("max_off_route", "m", "150 km"),
-                max_past_end_m=routes.quantity("max_past_end", "m", "100 km"),
-                low_altitude_m=routes.quantity("low_altitude", "m", "10000 ft"),
-                terminal_radius_m=routes.quantity("terminal_radius", "m", "100 km"),
-            )
-            if routes.boolean("enabled", True)
-            else None
-        ),
+        routes=_routes(routes, has_aeroapi=has_aeroapi),
         airlines=(
             AirlineConfig(
                 url=airlines.string("url", DEFAULT_AIRLINES_URL),
@@ -239,7 +236,7 @@ def parse(text: str) -> Config:
                 cache_s=aeroapi.quantity("cache", "s", "6 h"),
                 daily_limit=aeroapi.integer("daily_limit", 100),
             )
-            if aeroapi.table and aeroapi.boolean("enabled", True)
+            if has_aeroapi
             else None
         ),
         post=PostConfig(
@@ -258,6 +255,49 @@ def parse(text: str) -> Config:
             if bluesky.table
             else None
         ),
+    )
+
+
+def _routes(routes: _Section, has_aeroapi: bool) -> RouteConfig | None:
+    """The ``[routes]`` section, or None when route lookup is off. The order
+    lists the sources to ask, any of them or none; left out, every source
+    that is configured is asked, free ones first."""
+    if not routes.boolean("enabled", True):
+        return None
+    routeset_url = routes.string("routeset_url", DEFAULT_ROUTESET_URL)
+    available = {ROUTE_API: bool(routeset_url), STANDING_DATA: True, FLIGHTAWARE: has_aeroapi}
+    if "order" in routes.table:
+        order = [v.strip() for v in routes.strings("order")]
+        unknown = sorted(set(order) - set(KNOWN_SOURCES))
+        if unknown:
+            raise ConfigError(
+                f"[routes] order: unknown source(s) {', '.join(unknown)}; the sources are "
+                f"{', '.join(KNOWN_SOURCES)}"
+            )
+        if len(set(order)) != len(order):
+            raise ConfigError("[routes] order lists a source twice")
+        missing = [name for name in order if not available[name]]
+        if missing:
+            needs = {
+                ROUTE_API: "a routeset_url",
+                FLIGHTAWARE: "an [aeroapi] section with api_key",
+            }
+            raise ConfigError(
+                f"[routes] order names {missing[0]}, which needs {needs.get(missing[0], 'config')}"
+            )
+    else:
+        order = [name for name in DEFAULT_ORDER if available[name]]
+    return RouteConfig(
+        order=tuple(order),
+        routeset_url=routeset_url,
+        url=routes.string("url", DEFAULT_ROUTES_URL),
+        contact=routes.string("contact", DEFAULT_CONTACT),
+        timeout_s=routes.quantity("timeout", "s", "10 s"),
+        cache_s=routes.quantity("cache", "s", "6 h"),
+        max_off_route_m=routes.quantity("max_off_route", "m", "150 km"),
+        max_past_end_m=routes.quantity("max_past_end", "m", "100 km"),
+        low_altitude_m=routes.quantity("low_altitude", "m", "10000 ft"),
+        terminal_radius_m=routes.quantity("terminal_radius", "m", "100 km"),
     )
 
 
@@ -307,6 +347,14 @@ def _rule(post: _Section, index: int, raw: Any, name: str | None = None) -> Rule
                         "or a word like helicopter"
                     )
                 fields[field] = frozenset(c for c in codes if c is not None)
+            elif key == "route_source":
+                bad = sorted(set(values) - set(KNOWN_SOURCES))
+                if bad:
+                    raise ConfigError(
+                        f"[{section.name}] route_source: unknown {', '.join(bad)}; the sources "
+                        f"are {', '.join(KNOWN_SOURCES)}"
+                    )
+                fields[field] = tuple(values)
             else:
                 fields[field] = tuple(values)
     for key in _RULE_AIRPORTS:

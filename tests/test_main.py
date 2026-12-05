@@ -133,54 +133,59 @@ def test_enrich_hook_looks_up_route_at_the_aircraft_position_and_the_airline():
 
     from abovetustin.source.airlines import AirlineDirectory
 
-    class Lookup:
-        calls = []
+    class Chain:
+        asked = []
 
-        def lookup(self, callsign, position=None, altitude_m=None):
-            self.calls.append((callsign, position, altitude_m))
+        def route_for(self, closest):
+            self.asked.append(closest)
             return None
 
-    lookup = Lookup()
-    enrich = main._enrich(lookup, AirlineDirectory({"TSA": "Test Air"}))
+    chain = Chain()
+    enrich = main._enrich(chain, AirlineDirectory({"TSA": "Test Air"}))
     flight = replace(aircraft(300.0, 0), flight="TSA123")
     out = enrich(main.Sighting(flight, T0, T0, 1))
-    assert lookup.calls == [("TSA123", (0.0, 0.0), flight.altitude_m)]
+    assert chain.asked == [flight]
     assert out.operator == "Test Air" and out.route is None
     anon = replace(flight, hex="~f00001")
     assert enrich(main.Sighting(anon, T0, T0, 1)).operator is None
-    assert lookup.calls == [("TSA123", (0.0, 0.0), flight.altitude_m)]
+    assert chain.asked == [flight]
     assert main._enrich(None, None)(main.Sighting(flight, T0, T0, 1)).operator is None
 
 
-def test_enrich_asks_flightaware_only_when_the_free_source_has_nothing():
-    from dataclasses import replace
+MINIMAL = """
+[receiver]
+latitude_deg = 33.7458
+longitude_deg = -117.8261
 
-    from abovetustin.route import Airport, Route
+[tracker]
+distance_alarm = "2 km"
+elevation_alarm_deg = 45
+"""
 
-    free_route = Route("SWA1", (Airport("KSMF", "SMF", "n", "c", 38.7, -121.6),) * 2)
-    paid_route = Route(
-        "N222RD", (Airport("KFUL", "FUL", "n", "c", None, None),) * 2, source="flightaware"
+
+def test_route_chain_is_built_in_the_configured_order():
+    from abovetustin import config
+    from abovetustin.source.aeroapi import AeroApi
+    from abovetustin.source.routes import RouteApiSource, StandingDataSource
+
+    chain = main._route_chain(config.parse(MINIMAL))
+    assert chain is not None and chain.names == ("adsb.im", "standing-data")
+    assert [type(s) for s in chain.sources] == [RouteApiSource, StandingDataSource]
+    assert chain.plausibility.max_off_route_m == 150_000.0
+
+    cfg = config.parse(
+        MINIMAL
+        + '[routes]\norder = ["flightaware", "standing-data"]\nmax_off_route = "200 km"\n'
+        + '[aeroapi]\napi_key = "k"\n'
     )
+    chain = main._route_chain(cfg)
+    assert chain is not None and chain.names == ("flightaware", "standing-data")
+    assert isinstance(chain.sources[0], AeroApi)
+    assert chain.plausibility.max_off_route_m == 200_000.0
 
-    class Free:
-        def lookup(self, callsign, position=None, altitude_m=None):
-            return free_route if callsign == "SWA1" else None
-
-    class Paid:
-        calls = []
-
-        def lookup(self, callsign, registration, observed_at):
-            self.calls.append((callsign, registration, observed_at))
-            return paid_route
-
-    paid = Paid()
-    enrich = main._enrich(Free(), None, paid)
-    airline = replace(aircraft(300.0, 0), flight="SWA1")
-    assert enrich(main.Sighting(airline, T0, T0, 1)).route is free_route
-    assert paid.calls == []
-    ga = replace(aircraft(300.0, 0), flight="N222RD", registration="N222RD")
-    assert enrich(main.Sighting(ga, T0, T0, 1)).route is paid_route
-    assert paid.calls == [("N222RD", "N222RD", T0)]
+    assert main._route_chain(config.parse(MINIMAL + "[routes]\nenabled = false\n")) is None
+    empty = main._route_chain(config.parse(MINIMAL + "[routes]\norder = []\n"))
+    assert empty is not None and empty.names == ()
 
 
 def test_render_or_none_passes_the_photo_lookup_result():
