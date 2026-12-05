@@ -45,7 +45,7 @@ A v1 post looked like this:
 | Receiver | dump1090-mutability on a Raspberry Pi 2 | [readsb](https://github.com/wiedehopf/readsb) + [tar1090](https://github.com/wiedehopf/tar1090) |
 | Map image | PhantomJS driving the dump1090 web map | Playwright driving tar1090 in headless Chrome |
 | Posts to | Twitter (v1.1 API) | Bluesky first, then X |
-| Route lookup | FlightAware FlightXML3 | [Virtual Radar Server's standing data](https://github.com/vradarserver/standing-data), via adsb.lol |
+| Route lookup | FlightAware FlightXML3 | [adsb.im's route API](https://adsb.im), the one tar1090 uses, then [Virtual Radar Server's standing data](https://github.com/vradarserver/standing-data) via adsb.lol |
 | Config | `config.ini` next to the code, secrets inside | TOML, with the receiver position and credentials outside the repo |
 | Units | miles and feet throughout | SI internally, converted at the edges by [pint](https://pint.readthedocs.io/) |
 | Code | a handful of Python 3.4 scripts | a Python 3.12 package with tests and CI |

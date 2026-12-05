@@ -85,6 +85,8 @@ def test_example_file_parses():
     assert cfg.post.rules[9].destination == frozenset({"SNA"})
     assert cfg.post.rules[10].origin == frozenset({"SNA"})
     assert cfg.routes is not None
+    assert cfg.routes.routeset_url == "http://adsb.im/api/0/routeset"
+    assert cfg.routes.contact == "https://github.com/kevinabrandon/AboveTustin"
     assert cfg.routes.url.startswith("https://vrs-standing-data.adsb.lol/")
     assert (cfg.routes.timeout_s, cfg.routes.cache_s) == (10.0, 21600.0)
     assert cfg.routes.max_off_route_m == 150_000.0
@@ -252,6 +254,9 @@ class TestRoutesSection:
             3600.0,
             10.0,
         )
+        cfg = config.parse(MINIMAL + '[routes]\nrouteset_url = ""\ncontact = "mailto:me@x.y"\n')
+        assert cfg.routes is not None
+        assert (cfg.routes.routeset_url, cfg.routes.contact) == ("", "mailto:me@x.y")
 
     def test_airlines_can_be_disabled_and_configured(self):
         assert config.parse(MINIMAL + "[airlines]\nenabled = false\n").airlines is None

@@ -33,8 +33,8 @@ from abovetustin.render.tar1090 import CENTER_MODES, PHOTO_SOURCES, RenderConfig
 from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
 from abovetustin.source.airlines import AirlineConfig
+from abovetustin.source.routes import DEFAULT_CONTACT, DEFAULT_ROUTESET_URL, RouteConfig
 from abovetustin.source.routes import DEFAULT_URL as DEFAULT_ROUTES_URL
-from abovetustin.source.routes import RouteConfig
 from abovetustin.tracker import TrackerConfig
 
 DEFAULT_PATH = Path("~/.config/abovetustin/config.toml")
@@ -203,7 +203,9 @@ def parse(text: str) -> Config:
         image_dir=Path(render.string("image_dir", str(DEFAULT_IMAGE_DIR))).expanduser(),
         routes=(
             RouteConfig(
+                routeset_url=routes.string("routeset_url", DEFAULT_ROUTESET_URL),
                 url=routes.string("url", DEFAULT_ROUTES_URL),
+                contact=routes.string("contact", DEFAULT_CONTACT),
                 timeout_s=routes.quantity("timeout", "s", "10 s"),
                 cache_s=routes.quantity("cache", "s", "6 h"),
                 max_off_route_m=routes.quantity("max_off_route", "m", "150 km"),
