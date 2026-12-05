@@ -67,6 +67,25 @@ class Route:
             return geomath.distance_m(self.airports[0].position, point)
         return min(_leg_distance_m(start, end, point, slack_m) for start, end in self.legs)
 
+    def past_end_m(self, point: LatLonDeg) -> float:
+        """How far ``point`` lies behind the start or beyond the end of the
+        nearest leg, measured along the leg; zero between them. A flight is
+        never far behind the airport it left or far past the one it is bound
+        for, however much it wanders sideways, so a point well past an end is
+        on some other route. A route that stays at one airport has no ends."""
+        if not self.legs:
+            return 0.0
+        start, end = min(self.legs, key=lambda leg: _leg_distance_m(*leg, point, 0.0))
+        if start.position == end.position:
+            return 0.0
+        along = geomath.along_track_m(start.position, end.position, point)
+        length = geomath.distance_m(start.position, end.position)
+        return max(-along, along - length, 0.0)
+
+    def nearest_airport_m(self, point: LatLonDeg) -> float:
+        """The distance from ``point`` to the closest of the route's airports."""
+        return min(geomath.distance_m(a.position, point) for a in self.airports)
+
     def leg_at(self, point: LatLonDeg) -> Route:
         """The leg of a multi-stop route that passes nearest ``point``, as a
         two-airport route: what the aircraft is actually flying when it goes

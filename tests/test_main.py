@@ -136,19 +136,19 @@ def test_enrich_hook_looks_up_route_at_the_aircraft_position_and_the_airline():
     class Lookup:
         calls = []
 
-        def lookup(self, callsign, position=None):
-            self.calls.append((callsign, position))
+        def lookup(self, callsign, position=None, altitude_m=None):
+            self.calls.append((callsign, position, altitude_m))
             return None
 
     lookup = Lookup()
     enrich = main._enrich(lookup, AirlineDirectory({"TSA": "Test Air"}))
     flight = replace(aircraft(300.0, 0), flight="TSA123")
     out = enrich(main.Sighting(flight, T0, T0, 1))
-    assert lookup.calls == [("TSA123", (0.0, 0.0))]
+    assert lookup.calls == [("TSA123", (0.0, 0.0), flight.altitude_m)]
     assert out.operator == "Test Air" and out.route is None
     anon = replace(flight, hex="~f00001")
     assert enrich(main.Sighting(anon, T0, T0, 1)).operator is None
-    assert lookup.calls == [("TSA123", (0.0, 0.0))]
+    assert lookup.calls == [("TSA123", (0.0, 0.0), flight.altitude_m)]
     assert main._enrich(None, None)(main.Sighting(flight, T0, T0, 1)).operator is None
 
 

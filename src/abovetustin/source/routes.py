@@ -11,10 +11,17 @@ twice in an afternoon costs one request. A lookup that fails for any
 reason yields no route rather than an error: the post goes out without it.
 
 Callsigns get reused, so a route is checked for plausibility against the
-aircraft's position: it must lie within ``max_off_route_m`` (or 15 % of
+aircraft's position. It must lie within ``max_off_route_m`` (or 15 % of
 the leg, for long legs that bend around weather and airways) of one leg
-of the route, counting a little past each end. tar1090's route API does
-the same check server-side; the mirror used here does not.
+of the route. Sideways wander is one thing, but no flight is far behind
+the airport it left or far past the one it is bound for, so the aircraft
+may be at most ``max_past_end_m`` beyond either end of the leg. And an
+aircraft below ``low_altitude_m`` is landing or departing, so one of the
+route's airports must be within ``terminal_radius_m`` of it: an airliner
+at 2,800 ft and 200 mi/h, 230 km from the nearest airport of its supposed
+route and 130 km behind the departure end, is flying some other route
+under a reused number. tar1090's route API does a position check
+server-side; the mirror used here does not.
 """
 
 from __future__ import annotations
@@ -52,6 +59,13 @@ class RouteConfig:
     #: A route whose nearest leg passes farther than this from the aircraft
     #: (or than 15 % of the leg's length, if more) is not the aircraft's route.
     max_off_route_m: float = 150_000.0
+    #: Nor is one whose nearest leg the aircraft is farther than this behind
+    #: the start of, or beyond the end of.
+    max_past_end_m: float = 100_000.0
+    #: Below this altitude an aircraft is landing or departing, so one of the
+    #: route's airports must be within ``terminal_radius_m``. 10,000 ft.
+    low_altitude_m: float = 3048.0
+    terminal_radius_m: float = 100_000.0
 
 
 #: Long legs wander: allow this fraction of the leg as well as the fixed limit.
@@ -70,9 +84,16 @@ class RouteLookup:
         self._clock = clock
         self._cache: dict[str, tuple[float, Route | None]] = {}
 
-    def lookup(self, callsign: str | None, position: LatLonDeg | None = None) -> Route | None:
+    def lookup(
+        self,
+        callsign: str | None,
+        position: LatLonDeg | None = None,
+        altitude_m: float | None = None,
+    ) -> Route | None:
         """The route for ``callsign``, or None if it has none, cannot be found,
-        or does not pass anywhere near ``position``."""
+        does not pass anywhere near ``position``, has ``position`` well past one
+        of its ends, or has no airport near enough for an aircraft as low as
+        ``altitude_m`` to be using it."""
         if callsign is None:
             return None
         callsign = callsign.strip().upper()
@@ -81,7 +102,7 @@ class RouteLookup:
         route = self._cached_or_fetched(callsign)
         if route is None or position is None:
             return route
-        off_m = route.off_route_m(position, self.config.max_off_route_m)
+        off_m = route.off_route_m(position, self.config.max_past_end_m)
         if off_m > self.limit_m(route):
             log.info(
                 "route %s for %s passes %.0f km from here; not this aircraft's route",
@@ -90,6 +111,28 @@ class RouteLookup:
                 off_m / 1000,
             )
             return None
+        past_m = route.past_end_m(position)
+        if past_m > self.config.max_past_end_m:
+            log.info(
+                "route %s for %s: the aircraft is %.0f km beyond the ends of the leg; "
+                "not this aircraft's route",
+                route.codes,
+                callsign,
+                past_m / 1000,
+            )
+            return None
+        if altitude_m is not None and altitude_m < self.config.low_altitude_m:
+            nearest_m = route.nearest_airport_m(position)
+            if nearest_m > self.config.terminal_radius_m:
+                log.info(
+                    "route %s for %s: at %.0f m the aircraft is landing or departing, "
+                    "but the nearest of its airports is %.0f km away; not this aircraft's route",
+                    route.codes,
+                    callsign,
+                    altitude_m,
+                    nearest_m / 1000,
+                )
+                return None
         return route
 
     def limit_m(self, route: Route) -> float:

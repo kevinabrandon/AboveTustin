@@ -101,8 +101,16 @@ timeout = "10 s"
 # How long an answer is remembered, so a callsign that passes twice costs one request.
 cache = "6 h"
 # Callsigns get reused, so a route only counts if the aircraft was within this
-# distance (or 15 % of the leg, for long legs) of one of its legs.
+# distance (or 15 % of the leg, for long legs) of one of its legs, ...
 max_off_route = "150 km"
+# ... and no farther than this behind the leg's departure airport or beyond its
+# destination, ...
+max_past_end = "100 km"
+# ... and, below low_altitude, where it is landing or departing, within
+# terminal_radius of one of the route's airports. Otherwise the entry is stale,
+# the number has been reused, and the route is dropped.
+low_altitude = "10000 ft"
+terminal_radius = "100 km"
 
 [airlines]
 # Airline names by callsign designator (SWA = Southwest Airlines), from the same

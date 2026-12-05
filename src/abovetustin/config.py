@@ -207,6 +207,9 @@ def parse(text: str) -> Config:
                 timeout_s=routes.quantity("timeout", "s", "10 s"),
                 cache_s=routes.quantity("cache", "s", "6 h"),
                 max_off_route_m=routes.quantity("max_off_route", "m", "150 km"),
+                max_past_end_m=routes.quantity("max_past_end", "m", "100 km"),
+                low_altitude_m=routes.quantity("low_altitude", "m", "10000 ft"),
+                terminal_radius_m=routes.quantity("terminal_radius", "m", "100 km"),
             )
             if routes.boolean("enabled", True)
             else None
