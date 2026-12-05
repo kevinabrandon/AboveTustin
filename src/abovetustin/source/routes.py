@@ -59,6 +59,9 @@ DEFAULT_ROUTESET_URL = "http://adsb.im/api/0/routeset"
 DEFAULT_URL = "https://vrs-standing-data.adsb.lol/routes/{prefix}/{callsign}.json"
 #: Where the route API's operator can reach whoever runs this bot.
 DEFAULT_CONTACT = "https://github.com/kevinabrandon/AboveTustin"
+#: ``Route.source`` values.
+ROUTE_API = "adsb.im"
+STANDING_DATA = "standing-data"
 
 #: An airline designator and a flight number, with an optional suffix.
 FLIGHT_CALLSIGN = re.compile(r"^[A-Z]{2,3}\d{1,4}[A-Z]{0,2}$")
@@ -154,7 +157,7 @@ class RouteLookup:
             return None
         if altitude_m is not None and altitude_m < self.config.low_altitude_m:
             nearest_m = route.nearest_airport_m(position)
-            if nearest_m > self.config.terminal_radius_m:
+            if nearest_m is not None and nearest_m > self.config.terminal_radius_m:
                 log.info(
                     "route %s for %s: at %.0f m the aircraft is landing or departing, "
                     "but the nearest of its airports is %.0f km away; not this aircraft's route",
@@ -179,6 +182,7 @@ class RouteLookup:
             return cached[1]
 
         document: Any = None
+        source = ROUTE_API
         try:
             document = self._from_route_api(callsign, position)
         except Exception as exc:
@@ -186,13 +190,14 @@ class RouteLookup:
         if document is DOUBTED:
             document = None  # the API knows the route and says it is not this flight's
         elif document is None:
+            source = STANDING_DATA
             url = self.config.url.format(prefix=callsign[:2], callsign=callsign)
             try:
                 document = self._fetch(url, self.config.timeout_s, None)
             except Exception as exc:
                 log.warning("route lookup for %s failed: %s", callsign, exc)
                 return None
-        route = None if document is None else parse(document)
+        route = None if document is None else parse(document, source)
         self._cache[callsign] = (now, route)
         self._expire(now)
         return route
@@ -250,7 +255,7 @@ def fetch_json(
         raise
 
 
-def parse(document: dict[str, Any]) -> Route | None:
+def parse(document: dict[str, Any], source: str = STANDING_DATA) -> Route | None:
     """A :class:`Route` from one route document, or None if it names no
     usable airports."""
     airports = []
@@ -273,5 +278,5 @@ def parse(document: dict[str, Any]) -> Route | None:
     return Route(
         callsign=str(document.get("callsign") or ""),
         airports=tuple(airports),
-        source="standing-data",
+        source=source,
     )

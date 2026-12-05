@@ -171,6 +171,7 @@ class TestRouteApi:
         lookup = RouteLookup(RouteConfig(), fetch)
         route = lookup.lookup("SWA503", TUSTIN)
         assert route is not None and route.codes == "SMF-SNA"
+        assert route.source == "adsb.im"
         assert fetch.calls == [ROUTESET_URL]
         assert fetch.bodies == [{"planes": [{"callsign": "SWA503", "lat": 33.75, "lng": -117.83}]}]
 
@@ -184,6 +185,7 @@ class TestRouteApi:
         fetch = FakeFetch({ROUTESET_URL: answer, SWA503_URL: DOCUMENT})
         route = RouteLookup(RouteConfig(), fetch).lookup("SWA503", TUSTIN)
         assert route is not None and route.codes == "SMF-SNA"
+        assert route.source == "standing-data"
         assert fetch.calls == [ROUTESET_URL, SWA503_URL]
 
     def test_api_failure_is_logged_and_falls_back(self, caplog):
@@ -345,6 +347,16 @@ class TestPlausibility:
         route = Route("X", (AP_SAN, AP_SNA, AP_SFO))
         assert route.nearest_airport_m(TUSTIN) == pytest.approx(9_000, abs=1_500)
         assert Route("X", (AP_SAN,)).nearest_airport_m(TUSTIN) == pytest.approx(127_000, rel=0.03)
+
+    def test_airports_without_coordinates_are_not_measured(self):
+        # FlightAware names airports without placing them.
+        unplaced = Airport("KFUL", "FUL", "Fullerton", "", None, None)
+        route = Route("X", (unplaced, Airport("KSFO", "SFO", "", "", None, None)))
+        assert route.past_end_m(TUSTIN) == 0.0
+        assert route.nearest_airport_m(TUSTIN) is None
+        mixed = Route("X", (unplaced, AP_SNA))
+        assert mixed.past_end_m(TUSTIN) == 0.0
+        assert mixed.nearest_airport_m(TUSTIN) == pytest.approx(9_000, abs=1_500)
 
 
 class TestFetchJson:

@@ -229,6 +229,8 @@ class TestWebhooks:
     def test_rejected(self, body, message):
         with pytest.raises(config.ConfigError, match=message):
             config.parse(MINIMAL + self.RULES + "[[post.webhooks]]\n" + body + "\n")
+
+
 class TestAeroApiSection:
     def test_present(self):
         cfg = config.parse(MINIMAL + '[aeroapi]\napi_key = "k"\ndaily_limit = 40\n')

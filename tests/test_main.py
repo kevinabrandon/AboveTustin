@@ -163,7 +163,7 @@ def test_enrich_asks_flightaware_only_when_the_free_source_has_nothing():
     )
 
     class Free:
-        def lookup(self, callsign, position=None):
+        def lookup(self, callsign, position=None, altitude_m=None):
             return free_route if callsign == "SWA1" else None
 
     class Paid:
