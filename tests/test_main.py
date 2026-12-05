@@ -152,6 +152,37 @@ def test_enrich_hook_looks_up_route_at_the_aircraft_position_and_the_airline():
     assert main._enrich(None, None)(main.Sighting(flight, T0, T0, 1)).operator is None
 
 
+def test_enrich_asks_flightaware_only_when_the_free_source_has_nothing():
+    from dataclasses import replace
+
+    from abovetustin.route import Airport, Route
+
+    free_route = Route("SWA1", (Airport("KSMF", "SMF", "n", "c", 38.7, -121.6),) * 2)
+    paid_route = Route(
+        "N222RD", (Airport("KFUL", "FUL", "n", "c", None, None),) * 2, source="flightaware"
+    )
+
+    class Free:
+        def lookup(self, callsign, position=None, altitude_m=None):
+            return free_route if callsign == "SWA1" else None
+
+    class Paid:
+        calls = []
+
+        def lookup(self, callsign, registration, observed_at):
+            self.calls.append((callsign, registration, observed_at))
+            return paid_route
+
+    paid = Paid()
+    enrich = main._enrich(Free(), None, paid)
+    airline = replace(aircraft(300.0, 0), flight="SWA1")
+    assert enrich(main.Sighting(airline, T0, T0, 1)).route is free_route
+    assert paid.calls == []
+    ga = replace(aircraft(300.0, 0), flight="N222RD", registration="N222RD")
+    assert enrich(main.Sighting(ga, T0, T0, 1)).route is paid_route
+    assert paid.calls == [("N222RD", "N222RD", T0)]
+
+
 def test_render_or_none_passes_the_photo_lookup_result():
     from abovetustin.source.photos import Photo
 

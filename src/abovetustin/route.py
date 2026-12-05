@@ -16,11 +16,15 @@ class Airport:
     name: str
     #: The city or town the airport serves.
     location: str
-    lat_deg: float
-    lon_deg: float
+    #: Unknown for some sources, which rules the airport out of the geometry
+    #: below but not out of a post.
+    lat_deg: float | None
+    lon_deg: float | None
 
     @property
-    def position(self) -> LatLonDeg:
+    def position(self) -> LatLonDeg | None:
+        if self.lat_deg is None or self.lon_deg is None:
+            return None
         return (self.lat_deg, self.lon_deg)
 
     @property
@@ -40,6 +44,8 @@ class Route:
 
     callsign: str
     airports: tuple[Airport, ...]
+    #: Where it came from: "standing-data", "flightaware"; "" when unrecorded.
+    source: str = ""
 
     @property
     def origin(self) -> Airport:
@@ -62,10 +68,18 @@ class Route:
         """How far ``point`` is from the nearest leg of the route, treating a
         leg as its great circle plus ``slack_m`` beyond each end, so an
         aircraft over the house on its way in or out still counts. A route
-        that stays at one airport is a point, and the distance is to it."""
-        if not self.legs:
-            return geomath.distance_m(self.airports[0].position, point)
-        return min(_leg_distance_m(start, end, point, slack_m) for start, end in self.legs)
+        that stays at one airport is a point, and the distance is to it.
+        Legs whose airports have no coordinates cannot be measured; a route
+        with none that can is taken at its word, 0."""
+        distances = [
+            d
+            for d in (_leg_distance_m(s, e, point, slack_m) for s, e in self.legs)
+            if d is not None
+        ]
+        if distances:
+            return min(distances)
+        only = self.airports[0].position
+        return 0.0 if self.legs or only is None else geomath.distance_m(only, point)
 
     def past_end_m(self, point: LatLonDeg) -> float:
         """How far ``point`` lies behind the start or beyond the end of the
@@ -73,18 +87,24 @@ class Route:
         never far behind the airport it left or far past the one it is bound
         for, however much it wanders sideways, so a point well past an end is
         on some other route. A route that stays at one airport has no ends."""
-        if not self.legs:
+        measured = [
+            (d, leg) for leg in self.legs if (d := _leg_distance_m(*leg, point, 0.0)) is not None
+        ]
+        if not measured:
             return 0.0
-        start, end = min(self.legs, key=lambda leg: _leg_distance_m(*leg, point, 0.0))
-        if start.position == end.position:
+        start, end = min(measured, key=lambda item: item[0])[1]
+        a, b = start.position, end.position
+        if a is None or b is None or a == b:
             return 0.0
-        along = geomath.along_track_m(start.position, end.position, point)
-        length = geomath.distance_m(start.position, end.position)
+        along = geomath.along_track_m(a, b, point)
+        length = geomath.distance_m(a, b)
         return max(-along, along - length, 0.0)
 
-    def nearest_airport_m(self, point: LatLonDeg) -> float:
-        """The distance from ``point`` to the closest of the route's airports."""
-        return min(geomath.distance_m(a.position, point) for a in self.airports)
+    def nearest_airport_m(self, point: LatLonDeg) -> float | None:
+        """The distance from ``point`` to the closest of the route's airports
+        whose position is known; None when none is."""
+        distances = [geomath.distance_m(p, point) for a in self.airports if (p := a.position)]
+        return min(distances) if distances else None
 
     def leg_at(self, point: LatLonDeg) -> Route:
         """The leg of a multi-stop route that passes nearest ``point``, as a
@@ -92,15 +112,23 @@ class Route:
         over. A one- or two-airport route is its own leg."""
         if len(self.airports) <= 2:
             return self
-        start, end = min(self.legs, key=lambda leg: _leg_distance_m(*leg, point, 0.0))
-        return Route(self.callsign, (start, end))
+        measured = [
+            (d, leg) for leg in self.legs if (d := _leg_distance_m(*leg, point, 0.0)) is not None
+        ]
+        if not measured:
+            return self
+        start, end = min(measured, key=lambda item: item[0])[1]
+        return Route(self.callsign, (start, end), source=self.source)
 
 
-def _leg_distance_m(start: Airport, end: Airport, point: LatLonDeg, slack_m: float) -> float:
-    if start.position == end.position:
-        return geomath.distance_m(start.position, point)
-    along = geomath.along_track_m(start.position, end.position, point)
-    length = geomath.distance_m(start.position, end.position)
-    off = abs(geomath.cross_track_m(start.position, end.position, point))
+def _leg_distance_m(start: Airport, end: Airport, point: LatLonDeg, slack_m: float) -> float | None:
+    a, b = start.position, end.position
+    if a is None or b is None:
+        return None
+    if a == b:
+        return geomath.distance_m(a, point)
+    along = geomath.along_track_m(a, b, point)
+    length = geomath.distance_m(a, b)
+    off = abs(geomath.cross_track_m(a, b, point))
     overshoot = max(-along - slack_m, along - length - slack_m, 0.0)
     return max(off, overshoot)

@@ -30,6 +30,8 @@ from abovetustin.post.template import (
 )
 from abovetustin.post.webhook import METHODS, URL_ONLY_VARIABLES, WebhookConfig
 from abovetustin.render.tar1090 import CENTER_MODES, PHOTO_SOURCES, RenderConfig
+from abovetustin.source.aeroapi import DEFAULT_URL as DEFAULT_AEROAPI_URL
+from abovetustin.source.aeroapi import AeroApiConfig
 from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
 from abovetustin.source.airlines import AirlineConfig
@@ -115,6 +117,8 @@ class Config:
     routes: RouteConfig | None
     #: None when the airline list is disabled.
     airlines: AirlineConfig | None
+    #: None without an [aeroapi] section: no paid route lookups.
+    aeroapi: AeroApiConfig | None
     post: PostConfig
     #: Fired for each posted sighting they want; see ``post.webhook``.
     webhooks: tuple[WebhookConfig, ...]
@@ -144,6 +148,7 @@ def parse(text: str) -> Config:
     render = _Section(data, "render", required=False)
     routes = _Section(data, "routes", required=False)
     airlines = _Section(data, "airlines", required=False)
+    aeroapi = _Section(data, "aeroapi", required=False)
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
 
@@ -224,6 +229,17 @@ def parse(text: str) -> Config:
                 refresh_s=airlines.quantity("refresh", "s", "30 d"),
             )
             if airlines.boolean("enabled", True)
+            else None
+        ),
+        aeroapi=(
+            AeroApiConfig(
+                api_key=aeroapi.string("api_key"),
+                url=aeroapi.string("url", DEFAULT_AEROAPI_URL).rstrip("/"),
+                timeout_s=aeroapi.quantity("timeout", "s", "10 s"),
+                cache_s=aeroapi.quantity("cache", "s", "6 h"),
+                daily_limit=aeroapi.integer("daily_limit", 100),
+            )
+            if aeroapi.table and aeroapi.boolean("enabled", True)
             else None
         ),
         post=PostConfig(

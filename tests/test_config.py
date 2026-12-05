@@ -97,6 +97,7 @@ def test_example_file_parses():
     assert cfg.airlines.url.endswith("airlines/schema-01/airlines.csv")
     assert cfg.airlines.path == Path("~/.local/share/abovetustin/airlines.csv").expanduser()
     assert (cfg.airlines.timeout_s, cfg.airlines.refresh_s) == (30.0, 30 * 86400.0)
+    assert cfg.aeroapi is None  # commented out in the example
     landing = cfg.post.rules[2]
     assert landing.altitude_min_m == pytest.approx(304.8)
     assert landing.altitude_max_m == pytest.approx(762.0)
@@ -228,6 +229,23 @@ class TestWebhooks:
     def test_rejected(self, body, message):
         with pytest.raises(config.ConfigError, match=message):
             config.parse(MINIMAL + self.RULES + "[[post.webhooks]]\n" + body + "\n")
+
+
+class TestAeroApiSection:
+    def test_present(self):
+        cfg = config.parse(MINIMAL + '[aeroapi]\napi_key = "k"\ndaily_limit = 40\n')
+        assert cfg.aeroapi is not None
+        assert (cfg.aeroapi.api_key, cfg.aeroapi.daily_limit) == ("k", 40)
+        assert cfg.aeroapi.url == "https://aeroapi.flightaware.com/aeroapi"
+        assert (cfg.aeroapi.timeout_s, cfg.aeroapi.cache_s) == (10.0, 21600.0)
+
+    def test_absent_or_disabled(self):
+        assert config.parse(MINIMAL).aeroapi is None
+        assert config.parse(MINIMAL + '[aeroapi]\napi_key = "k"\nenabled = false\n').aeroapi is None
+
+    def test_key_required(self):
+        with pytest.raises(config.ConfigError, match=r"\[aeroapi\] is missing api_key"):
+            config.parse(MINIMAL + "[aeroapi]\ndaily_limit = 5\n")
 
 
 class TestBlueskySection:

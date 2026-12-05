@@ -128,6 +128,18 @@ url = "https://raw.githubusercontent.com/vradarserver/standing-data/main/airline
 path = "~/.local/share/abovetustin/airlines.csv"
 refresh = "30 d"
 
+# [aeroapi]
+# FlightAware's AeroAPI as a second route source, for what the free data misses:
+# anything flying under its registration, and airline callsigns with no
+# scheduled route. It bills per lookup ($0.005 per result set on the Personal
+# tier at the time of writing, with a monthly credit for ADS-B feeders), so it
+# is only asked when nothing else answered, answers are cached, and daily_limit
+# caps the spend. Key from https://www.flightaware.com/aeroapi/portal/.
+# api_key = "..."
+# daily_limit = 100
+# timeout = "10 s"
+# cache = "6 h"
+
 [post]
 # The text of a post. Placeholders are ${name}; the full list is in
 # src/abovetustin/post/template.py. This is the v1 template. With readsb's
