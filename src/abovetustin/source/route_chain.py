@@ -22,7 +22,9 @@ behind the departure end, is flying some other route under a reused
 number. A rejected answer is not the end: the next source gets its turn.
 A source that names airports without placing them (FlightAware) is taken
 at its word, since its answer is already specific to this aircraft and
-this time.
+this time. So is a route with no destination on record (a flight in the
+air without a plan): where it is landing is anyone's guess, so the
+low-altitude check cannot apply.
 """
 
 from __future__ import annotations
@@ -80,7 +82,11 @@ class Plausibility:
         past_m = route.past_end_m(position)
         if past_m > self.max_past_end_m:
             return f"the aircraft is {past_m / 1000:.0f} km beyond the ends of the leg"
-        if altitude_m is not None and altitude_m < self.low_altitude_m:
+        if (
+            altitude_m is not None
+            and altitude_m < self.low_altitude_m
+            and not route.destination_unknown  # it may be landing anywhere
+        ):
             nearest_m = route.nearest_airport_m(position)
             if nearest_m is not None and nearest_m > self.terminal_radius_m:
                 return (

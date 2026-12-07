@@ -56,7 +56,12 @@ def from_record(record: dict[str, Any]) -> Sighting:
 def _route(data: dict[str, Any] | None) -> Route | None:
     if data is None:
         return None
-    return Route(data["callsign"], tuple(Airport(**a) for a in data["airports"]))
+    return Route(
+        data["callsign"],
+        tuple(Airport(**a) for a in data["airports"]),
+        source=data.get("source", ""),
+        destination_unknown=bool(data.get("destination_unknown", False)),
+    )
 
 
 def read(path: Path) -> Iterator[tuple[Sighting, str | None]]:

@@ -56,7 +56,7 @@ VARIABLES = {
     "rssi": "signal strength at closest approach, dB",
     "time": "local time at closest approach, HH:MM:SS",
     "date": "local date at closest approach, YYYY-MM-DD",
-    "route": "the leg being flown, as airport codes, e.g. LAX-SFO, if known",
+    "route": "the leg being flown, e.g. LAX-SFO; SBP-? when only the origin is known",
     "route_full": "every stop on the route, e.g. OMA-DEN-LAX-SFO, if known",
     "origin": "where this leg started, as an IATA code (else ICAO), if known",
     "origin_icao": "the origin's ICAO code, if known",
@@ -158,6 +158,9 @@ class Rule:
     year_max: int | None = None
     #: Whether the callsign's route was found.
     route_known: bool | None = None
+    #: Whether its destination is: a flight in the air without a plan has a
+    #: route of ``SBP-?``, known where it left but not where it is going.
+    destination_known: bool | None = None
     #: Source names (``flightaware``); the route must have come from one of them.
     route_sources: tuple[str, ...] = ()
     #: Airport codes, ICAO or IATA; the flight's origin (destination) must be one of them.
@@ -194,6 +197,8 @@ class Rule:
             ),
             _within(a.year, self.year_min, self.year_max),
             self.route_known is None or (sighting.route is not None) == self.route_known,
+            self.destination_known is None
+            or (leg is not None and leg.destination is not None) == self.destination_known,
             not self.route_sources
             or (sighting.route is not None and sighting.route.source in self.route_sources),
             _airport_in(None if leg is None else leg.origin, self.origin),

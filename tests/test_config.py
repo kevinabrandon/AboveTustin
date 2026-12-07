@@ -383,6 +383,9 @@ class TestRoutesSection:
     def test_rule_route_known_is_a_flag(self):
         cfg = config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = false\n')
         assert cfg.post.rules[0].route_known is False
+        cfg = config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\ndestination_known = false\n')
+        assert cfg.post.rules[0].destination_known is False
+        assert cfg.post.rules[0].route_known is None
         with pytest.raises(config.ConfigError, match="route_known must be true or false"):
             config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = "yes"\n')
 

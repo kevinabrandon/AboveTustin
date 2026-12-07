@@ -288,6 +288,22 @@ class TestGeometry:
         assert route.nearest_airport_m(TUSTIN) == pytest.approx(9_000, abs=1_500)
         assert Route("X", (AP_SAN,)).nearest_airport_m(TUSTIN) == pytest.approx(127_000, rel=0.03)
 
+    def test_destination_unknown(self):
+        # A flight in the air with no plan: FlightAware knows where it left.
+        half = Route("N81BV", (AP_SNA,), source="flightaware", destination_unknown=True)
+        assert half.codes == "SNA-?"
+        assert half.origin is AP_SNA and half.destination is None
+        assert half.legs == ()
+        # It may be anywhere past the airport it left, so it is not measured.
+        assert half.off_route_m((40.0, -100.0), 150_000.0) == 0.0
+        assert half.past_end_m((40.0, -100.0)) == 0.0
+        assert half.leg_at(TUSTIN) is half
+        # A multi-stop route still reduces to the leg between two known airports.
+        more = Route("X", (AP_ATL, AP_ORD, AP_LAX), destination_unknown=True)
+        assert more.codes == "ATL-ORD-LAX-?"
+        assert more.leg_at(TUSTIN).codes == "ORD-LAX"
+        assert Route("X", (AP_SMF, AP_SNA)).destination is AP_SNA
+
     def test_airports_without_coordinates_are_not_measured(self):
         # FlightAware names airports without placing them.
         unplaced = Airport("KFUL", "FUL", "Fullerton", "", None, None)

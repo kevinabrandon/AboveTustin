@@ -84,6 +84,15 @@ class TestPlausibility:
         assert self.reason(TUSTIN, 3000.0, AP_SMF, AP_SNA) is None  # inbound, just short of SNA
         assert self.reason(TUSTIN, 10_000.0, AP_SAN, AP_SFO) is None  # overflying at cruise
 
+    def test_a_destination_unknown_is_believed_wherever_it_is(self):
+        # Low and far from the airport it left, but bound for nowhere on record,
+        # so it may well be landing somewhere else.
+        half = Route("N1", (AP_SEA,), source="flightaware", destination_unknown=True)
+        assert Plausibility().rejects(half, TUSTIN, 800.0) is None
+        assert Plausibility().rejects(half, TUSTIN, 10_000.0) is None
+        # Without the flag the same single airport is a point the aircraft must be near.
+        assert Plausibility().rejects(Route("N1", (AP_SEA,)), TUSTIN, 800.0) is not None
+
     def test_far_off_the_line(self):
         assert "km from here" in self.reason(TUSTIN, 10_000.0, AP_ATL, AP_ORD)
 
