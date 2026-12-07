@@ -40,25 +40,34 @@ class Airport:
 @dataclass(frozen=True, slots=True)
 class Route:
     """The airports a callsign is scheduled through, in flown order. Most
-    routes have two; a flight with a stop has three or more."""
+    routes have two; a flight with a stop has three or more. A flight in the
+    air without a flight plan has only the airport it took off from on record:
+    ``destination_unknown`` says so, and the route reads ``SBP-?``."""
 
     callsign: str
     airports: tuple[Airport, ...]
     #: Where it came from: "standing-data", "flightaware"; "" when unrecorded.
     source: str = ""
+    #: True when the flight is bound for nowhere on record; ``airports`` then
+    #: ends at the last airport that is known.
+    destination_unknown: bool = False
 
     @property
     def origin(self) -> Airport:
         return self.airports[0]
 
     @property
-    def destination(self) -> Airport:
-        return self.airports[-1]
+    def destination(self) -> Airport | None:
+        return None if self.destination_unknown else self.airports[-1]
 
     @property
     def codes(self) -> str:
-        """Short form, for example ``SMF-SNA``."""
-        return "-".join(a.code for a in self.airports)
+        """Short form, for example ``SMF-SNA``; ``SBP-?`` when the flight's
+        destination is not known."""
+        codes = [a.code for a in self.airports]
+        if self.destination_unknown:
+            codes.append("?")
+        return "-".join(codes)
 
     @property
     def legs(self) -> tuple[tuple[Airport, Airport], ...]:
@@ -68,9 +77,11 @@ class Route:
         """How far ``point`` is from the nearest leg of the route, treating a
         leg as its great circle plus ``slack_m`` beyond each end, so an
         aircraft over the house on its way in or out still counts. A route
-        that stays at one airport is a point, and the distance is to it.
-        Legs whose airports have no coordinates cannot be measured; a route
-        with none that can is taken at its word, 0."""
+        that stays at one airport is a point, and the distance is to it. A
+        route whose destination is unknown may be anywhere past its last known
+        airport, so it is not measured beyond its known legs. Legs whose
+        airports have no coordinates cannot be measured; a route with none
+        that can is taken at its word, 0."""
         distances = [
             d
             for d in (_leg_distance_m(s, e, point, slack_m) for s, e in self.legs)
@@ -79,7 +90,9 @@ class Route:
         if distances:
             return min(distances)
         only = self.airports[0].position
-        return 0.0 if self.legs or only is None else geomath.distance_m(only, point)
+        if self.legs or only is None or self.destination_unknown:
+            return 0.0
+        return geomath.distance_m(only, point)
 
     def past_end_m(self, point: LatLonDeg) -> float:
         """How far ``point`` lies behind the start or beyond the end of the

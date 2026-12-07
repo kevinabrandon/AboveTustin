@@ -143,7 +143,10 @@ refresh = "30 d"
 # scheduled route. It bills per lookup ($0.005 per result set on the Personal
 # tier at the time of writing, with a monthly credit for ADS-B feeders), so it
 # is only asked when nothing else answered, answers are cached, and daily_limit
-# caps the spend. Key from https://www.flightaware.com/aeroapi/portal/.
+# caps the spend. Every lookup and its answer is logged. A flight in the air
+# with no flight plan is known only from the airport it took off at, so its
+# route reads "SBP-?" until it lands (destination_known = false in a rule
+# matches these). Key from https://www.flightaware.com/aeroapi/portal/.
 # api_key = "..."
 # daily_limit = 100
 # timeout = "10 s"
@@ -170,10 +173,11 @@ hashtags = ["#ADSB", "#readsb"]
 # distance_min/max, speed_min/max, vertical_rate_min/max (strings with units),
 # elevation_min_deg/max_deg, heading_min_deg/max_deg (may wrap through north),
 # hours ("23:00-07:00", may cross midnight), weekdays (["sat", "sun"]),
-# anonymous, on_ground, military, interesting, desc_known, year_known and
-# route_known (true/false), route_source (a list of the [routes] source names
-# the route may have come from), origin and destination (lists of airport codes,
-# ICAO or IATA), type (ICAO type designators), category (A7 or helicopter,
+# anonymous, on_ground, military, interesting, desc_known, year_known,
+# route_known and destination_known (true/false; a flight in the air without a
+# flight plan has a route of "SBP-?", known where it left but not where it is
+# going), route_source (a list of the [routes] source names the route may have
+# come from), origin and destination (lists of airport codes, ICAO or IATA), type (ICAO type designators), category (A7 or helicopter,
 # light, large, heavy, glider, ...), desc_contains and operator_contains
 # (case-insensitive substrings of the long type name, or of the airline or
 # owner), year_min and year_max. A rule with skip = true instead posts nothing

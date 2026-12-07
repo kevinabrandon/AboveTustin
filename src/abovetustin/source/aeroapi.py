@@ -4,7 +4,10 @@ The standing data knows scheduled airline routes and nothing else; a
 business jet or a Cessna flying under its registration never gets one.
 FlightAware has the filed flight plan for anything that filed one, so
 this asks ``GET /flights/{ident}`` for the flight that was airborne when
-the aircraft went over and takes its origin and destination.
+the aircraft went over and takes its origin and destination. A flight
+without a plan (FlightAware's "position-only") is still on record from
+the airport it took off at, so it gets half a route, ``SBP-?``, until it
+lands and the destination is filled in.
 
 Each lookup costs money (a fraction of a cent per result set on the
 Personal tier, with a monthly credit for ADS-B feeders), so lookups are
@@ -112,6 +115,14 @@ class AeroApi:
             log.warning("AeroAPI lookup for %s failed: %s", ident, exc)
             return None
         route = pick_route(document, observed_at)
+        log.info(
+            "AeroAPI lookup %d of %d today for %s: %s (%d flights returned)",
+            self._calls_today,
+            self.config.daily_limit,
+            ident,
+            "no route" if route is None else route.codes,
+            len(document.get("flights") or []),
+        )
         self._cache[ident] = (now, route)
         self._expire(now)
         return route
@@ -147,11 +158,13 @@ class AeroApi:
 
 def pick_route(document: dict[str, Any], observed_at: datetime) -> Route | None:
     """The origin and destination of whichever returned flight was in the air
-    at ``observed_at``. Position-only flights (no flight plan) and flights
-    without proper airport codes are passed over."""
+    at ``observed_at``. A flight whose destination is not known yet (one
+    without a flight plan, still in the air) gives a route with only its
+    origin; flights with no proper airport code for the origin are passed
+    over."""
     best: tuple[datetime, dict[str, Any]] | None = None
     for flight in document.get("flights") or []:
-        if flight.get("position_only") or flight.get("cancelled"):
+        if flight.get("cancelled"):
             continue
         off = _time(flight.get("actual_off")) or _time(flight.get("estimated_off"))
         if off is None or off > observed_at + _TIMING_SLACK:
@@ -166,9 +179,12 @@ def pick_route(document: dict[str, Any], observed_at: datetime) -> Route | None:
     flight = best[1]
     origin = _airport(flight.get("origin"))
     destination = _airport(flight.get("destination"))
-    if origin is None or destination is None:
+    if origin is None:
         return None
-    return Route(str(flight.get("ident") or ""), (origin, destination), source=SOURCE)
+    ident = str(flight.get("ident") or "")
+    if destination is None:
+        return Route(ident, (origin,), source=SOURCE, destination_unknown=True)
+    return Route(ident, (origin, destination), source=SOURCE)
 
 
 def _airport(data: Any) -> Airport | None:

@@ -162,6 +162,15 @@ class TestImages:
         assert rec["route"]["airports"][1]["iata"] == "SNA"
         assert jsonl.from_record(rec) == ROUTED
 
+    def test_route_source_and_open_destination_round_trip(self):
+        half = Route("N81BV", (ROUTE.origin,), source="flightaware", destination_unknown=True)
+        rec = json.loads(json.dumps(jsonl.record(replace(SIGHTING, route=half))))
+        assert rec["route"]["source"] == "flightaware" and rec["route"]["destination_unknown"]
+        assert jsonl.from_record(rec).route == half
+        # Records written before these keys existed read back with the defaults.
+        del rec["route"]["source"], rec["route"]["destination_unknown"]
+        assert jsonl.from_record(rec).route == Route("N81BV", (ROUTE.origin,))
+
     def test_operator_round_trips_and_defaults(self):
         flown = replace(SIGHTING, operator="SkyWest Airlines")
         rec = json.loads(json.dumps(jsonl.record(flown)))

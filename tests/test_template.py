@@ -131,6 +131,14 @@ class TestVariables:
         assert template.variables(paid, PACIFIC)["route_source"] == "flightaware"
         assert unknown["route_source"] == "?"
 
+    def test_half_a_route_reads_origin_dash_question_mark(self):
+        half = Route("N81BV", (ROUTE.origin,), source="flightaware", destination_unknown=True)
+        v = template.variables(replace(SIGHTING, route=half), PACIFIC)
+        assert (v["route"], v["route_full"]) == ("SMF-?", "SMF-?")
+        assert (v["origin"], v["origin_icao"], v["origin_city"]) == ("SMF", "KSMF", "Sacramento")
+        assert (v["dest"], v["dest_icao"], v["dest_city"]) == ("?", "?", "?")
+        assert v["route_source"] == "flightaware"
+
     def test_multi_stop_route_shows_the_leg_in_progress(self):
         # SKW4530 is over Tustin at 33.75, -117.82: between LAX and SNA, not on the first leg.
         sfo = Airport("KSFO", "SFO", "San Francisco International", "San Francisco", 37.62, -122.38)
@@ -297,6 +305,17 @@ class TestRules:
         assert not self.match(route_known=True)
         assert Rule(route_known=True).matches(ROUTED, self.LOCAL)
         assert not Rule(route_known=False).matches(ROUTED, self.LOCAL)
+
+    def test_destination_known(self):
+        half = replace(SIGHTING, route=Route("N81BV", (ROUTE.origin,), destination_unknown=True))
+        assert Rule(route_known=True).matches(half, self.LOCAL)
+        assert Rule(destination_known=False).matches(half, self.LOCAL)
+        assert not Rule(destination_known=True).matches(half, self.LOCAL)
+        assert Rule(destination_known=True).matches(ROUTED, self.LOCAL)
+        assert not Rule(destination_known=False).matches(ROUTED, self.LOCAL)
+        assert self.match(destination_known=False)  # no route: no destination either
+        assert not self.match(destination_known=True)
+        assert not Rule(destination=frozenset({"SNA"})).matches(half, self.LOCAL)
 
     def test_route_source(self):
         paid = replace(SIGHTING, route=replace(ROUTE, source="flightaware"))

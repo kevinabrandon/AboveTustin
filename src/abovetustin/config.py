@@ -79,6 +79,7 @@ _RULE_FLAGS = (
     "desc_known",
     "year_known",
     "route_known",
+    "destination_known",
 )
 _RULE_AIRPORTS = ("origin", "destination")
 #: List-of-strings keys and the Rule field each fills.

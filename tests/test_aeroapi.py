@@ -61,23 +61,28 @@ class TestPickRoute:
         f["estimated_on"] = (T + timedelta(minutes=30)).isoformat()
         assert aeroapi.pick_route({"flights": [f]}, T) is not None
 
-    def test_position_only_and_cancelled_are_skipped(self):
-        doc = {
-            "flights": [
-                flight("X", off=-30, position_only=True),
-                flight("X", off=-30, cancelled=True),
-            ]
-        }
-        assert aeroapi.pick_route(doc, T) is None
+    def test_cancelled_flights_are_skipped(self):
+        assert aeroapi.pick_route({"flights": [flight("X", off=-30, cancelled=True)]}, T) is None
+
+    def test_a_flight_without_a_plan_gives_half_a_route(self):
+        # N81BV on 2026-12-07: off KSBP with no flight plan, destination blank.
+        f = flight("N81BV", off=-12, position_only=True, aircraft_type=None)
+        f["destination"] = {"code": None, "code_icao": None, "code_iata": None, "name": None}
+        route = aeroapi.pick_route({"flights": [f]}, T)
+        assert route is not None
+        assert route.codes == "FUL-?" and route.destination_unknown
+        assert route.origin.icao == "KFUL" and route.destination is None
+        assert route.source == "flightaware"
+        # Once it has landed FlightAware fills the destination in.
+        landed = flight("N81BV", off=-40, on=-5, position_only=True)
+        assert aeroapi.pick_route({"flights": [landed]}, T).codes == "FUL-LAX"
 
     def test_coordinate_strings_are_not_airports(self):
         f = flight("X", off=-30)
         f["origin"] = {"code": "L 33.75 -117.83", "code_icao": None, "name": None}
         assert aeroapi.pick_route({"flights": [f]}, T) is None
-        assert (
-            aeroapi.pick_route({"flights": [dict(flight("X", off=-30), destination=None)]}, T)
-            is None
-        )
+        f = dict(flight("X", off=-30), destination={"code": "L 34.1 -118.4", "code_icao": None})
+        assert aeroapi.pick_route({"flights": [f]}, T).codes == "FUL-?"
 
     def test_empty(self):
         assert aeroapi.pick_route({}, T) is None
@@ -145,6 +150,20 @@ class TestLookup:
         assert "flights/SKW553Y?ident_type=designator" in urls[1]
         assert "flights/N805FA?ident_type=registration" in urls[2]
         assert all(key == "k" for _, key in fetch.calls)
+
+    def test_every_lookup_is_logged_with_its_answer(self, caplog):
+        fetch = FakeFetch(ANSWER)
+        api = AeroApi(AeroApiConfig(api_key="k", daily_limit=100), fetch)
+        with caplog.at_level("INFO"):
+            api.lookup("N222RD", None, T)
+            api.lookup("N222RD", None, T)  # cached: no lookup, no line
+            AeroApi(AeroApiConfig(api_key="k"), FakeFetch({"flights": []})).lookup("N1", None, T)
+        lines = [r.getMessage() for r in caplog.records if "AeroAPI lookup" in r.getMessage()]
+        n = len(ANSWER["flights"])
+        assert lines == [
+            f"AeroAPI lookup 1 of 100 today for N222RD: FUL-LAX ({n} flights returned)",
+            "AeroAPI lookup 1 of 100 today for N1: no route (0 flights returned)",
+        ]
 
     def test_nothing_to_ask_about(self):
         fetch = FakeFetch(ANSWER)
