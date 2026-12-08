@@ -21,3 +21,6 @@ keys/
 .DS_Store
 .idea/
 .vscode/
+
+# Per-task worktrees (see ~/dev/CLAUDE.md)
+.worktrees/
