@@ -65,6 +65,48 @@ A v1 post looked like this:
 - [x] Webhooks: send a sighting to anything that takes an HTTP request, such as a display
 - [ ] X posts
 
+## Route data and its licences
+
+The route is the one thing the receiver cannot hear, so it comes from
+other people's data, and each source has terms on what may be kept and
+published. The sightings log is permanent and the posts are public, so a
+source only qualifies if its terms allow both. Checked 2026-12-08:
+
+**FlightAware AeroAPI (Personal tier): allowed.** The
+[Personal License Agreement](https://www.flightaware.com/commercial/aeroapi/AeroAPI_Personal_License_Jul2026_v2.pdf)
+grants "personal, home, recreational, or academic" use and the creation of
+Derivative Works, "new data points derived from AeroAPI Data". Raw responses
+may not be stored "for a period longer than thirty (30) days", but "Derivative
+Works may be stored in perpetuity", and FlightAware's
+[tier table](https://www.flightaware.com/commercial/aeroapi/) describes the
+Personal tier as "storage and distribution of derivative works for personal
+or academic purposes only". The
+bot stores nothing raw: `source/aeroapi.py` parses the response into a
+`Route`, keeps that in memory for six hours and drops the JSON. The log record
+and the post text are derivative works and are kept. No attribution is
+required outside academic publication; the optional `#AeroAPI` template does
+it anyway. One limit to respect: AeroAPI data may not be used "in conjunction
+with or as a backfill to data sourced from any other real-time or
+near-real-time flight data provider" without written permission. The route
+API and the standing data are static route tables and the receiver is our
+own, so the current chain is fine, but AeroAPI must not be combined with
+Flightradar24, ADS-B Exchange, OpenSky or the like.
+
+**Flightradar24 API: not allowed, so it will not be implemented.** The
+[Storage Rules](https://fr24api.flightradar24.com/docs/storage-rules) say
+"all data accumulated from the FR24 API should not be stored for more than
+30 days from the date it was first received. After this period, all stored
+data must be permanently deleted." Asked on 2026-12-08 whether a permanent
+one-line-per-aircraft log and permanent public posts carrying the two airport
+codes were acceptable for a personal, non-commercial project, Flightradar24
+support (ticket 793422) said no: the limit applies to the log and to "any
+third-party platforms where the data is published or stored, including social
+media platforms such as Bluesky, regardless of whether the use is personal or
+commercial". Reformatting the data into a sentence does not change this, in
+their reading. Only the receiver's own data may be kept. A route that has to
+be erased after 30 days is useless to a permanent log, so Flightradar24 is
+not a route source for this project.
+
 ## Running it
 
 You need readsb and tar1090 serving `aircraft.json` (wiedehopf's install scripts
