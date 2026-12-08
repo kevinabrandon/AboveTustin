@@ -42,3 +42,5 @@ The receiver is someone's home. Nothing in the repository may contain or imply
 a real receiver position: the example config and the test fixtures use the
 coordinates of Tustin, CA (33.7458, -117.8261), and real
 coordinates and credentials live in a config file outside the repo.
+The same goes for where and on what the bot runs: the machine, the antenna
+and its placement are not described here.
