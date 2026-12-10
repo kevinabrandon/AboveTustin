@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from abovetustin import units
 from abovetustin.geomath import LatLonDeg
 from abovetustin.post.bluesky import BlueskyConfig
+from abovetustin.post.links import SITES as LINK_SITES
 from abovetustin.post.template import (
     VARIABLES,
     PostConfig,
@@ -245,6 +246,7 @@ def parse(text: str) -> Config:
             hashtags=tuple(post.strings("hashtags", [])),
             rules=rules,
             tz=post.timezone("timezone"),
+            links=_links(post),
         ),
         webhooks=webhooks,
         bluesky=(
@@ -300,6 +302,20 @@ def _routes(routes: _Section, has_aeroapi: bool) -> RouteConfig | None:
         low_altitude_m=routes.quantity("low_altitude", "m", "10000 ft"),
         terminal_radius_m=routes.quantity("terminal_radius", "m", "100 km"),
     )
+
+
+def _links(post: _Section) -> tuple[str, ...]:
+    """``[post] links``: tracking sites to link under each post, in order."""
+    names = [v.strip() for v in post.strings("links", [])]
+    unknown = sorted(set(names) - set(LINK_SITES))
+    if unknown:
+        raise ConfigError(
+            f"[post] links: unknown site(s) {', '.join(unknown)}; the sites are "
+            f"{', '.join(LINK_SITES)}"
+        )
+    if len(set(names)) != len(names):
+        raise ConfigError("[post] links names a site twice")
+    return tuple(names)
 
 
 def _rule(post: _Section, index: int, raw: Any, name: str | None = None) -> Rule:

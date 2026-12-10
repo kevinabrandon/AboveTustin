@@ -344,6 +344,25 @@ class TestCli:
             "TEST001 0.5 mi #ADSB\n    [20 chars, image: 20260101T000000Z_a1b2c3.png]"
         )
 
+    def test_compose_shows_the_links(self, tmp_path, capsys):
+        from abovetustin.post import Post
+        from abovetustin.post.jsonl import JsonlLog
+        from abovetustin.tracker import Sighting
+
+        log_path = tmp_path / "s.jsonl"
+        JsonlLog(log_path).post(Post(Sighting(aircraft(800.0, 0), T0, T0, 3)))
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(
+            self.MINIMAL
+            + f'[log]\npath = "{log_path}"\n'
+            + '[post]\ntemplate = "${flight}"\nlinks = ["adsb.fi"]\n'
+        )
+        assert main.main(["compose", "--config", str(cfg)]) == 0
+        assert capsys.readouterr().out == (
+            "TEST001\n    [7 chars, image: none, "
+            "adsb.fi: https://globe.adsb.fi/?icao=a1b2c3&showTrace=2026-01-01]\n"
+        )
+
     def test_check_reports_receiver_and_login(self, tmp_path, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"
         cfg.write_text(self.MINIMAL + '[bluesky]\nhandle = "a.b"\napp_password = "p"\n')

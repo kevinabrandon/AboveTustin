@@ -12,9 +12,10 @@ from pathlib import Path
 
 from abovetustin import config as config_module
 from abovetustin.post import Post
-from abovetustin.post.bluesky import MAX_LENGTH, BlueskyPoster
+from abovetustin.post.bluesky import MAX_LENGTH, BlueskyPoster, footer_length
 from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
+from abovetustin.post.links import tracking_links
 from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
 from abovetustin.post.webhook import WebhookPoster, render_url
@@ -293,10 +294,12 @@ def _compose(cfg: config_module.Config, last: int) -> int:
         return 1
     records = list(read(cfg.log_path))[-last:]
     for sighting, image_name in records:
-        text = compose(sighting, cfg.post, MAX_LENGTH)
+        links = tracking_links(sighting, cfg.post.links)
+        text = compose(sighting, cfg.post, MAX_LENGTH - footer_length(links))
         reason = skipped_by(sighting, cfg.post)
         note = "" if reason is None else f", not posted: matches {reason}"
-        print(f"{text}\n    [{len(text)} chars, image: {image_name or 'none'}{note}]")
+        linked = "".join(f", {link.label}: {link.url}" for link in links)
+        print(f"{text}\n    [{len(text)} chars, image: {image_name or 'none'}{linked}{note}]")
     return 0
 
 

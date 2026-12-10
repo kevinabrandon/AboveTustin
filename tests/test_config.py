@@ -390,6 +390,16 @@ class TestRoutesSection:
             config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = "yes"\n')
 
 
+def test_post_links():
+    cfg = config.parse(MINIMAL + '[post]\nlinks = ["adsb.fi", "flightaware"]\n')
+    assert cfg.post.links == ("adsb.fi", "flightaware")
+    assert config.parse(MINIMAL).post.links == ()
+    with pytest.raises(config.ConfigError, match="unknown site.*fr24; the sites are adsb.fi"):
+        config.parse(MINIMAL + '[post]\nlinks = ["fr24"]\n')
+    with pytest.raises(config.ConfigError, match="twice"):
+        config.parse(MINIMAL + '[post]\nlinks = ["adsb.fi", "adsb.fi"]\n')
+
+
 def test_photo_source():
     cfg = config.parse(
         MINIMAL + '[render]\nphoto_source = "planespotters"\noperator_contact = "https://x.org"\n'

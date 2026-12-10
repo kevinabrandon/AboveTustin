@@ -165,6 +165,13 @@ refresh = "30 d"
 template = "#${flight} : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
 # Appended to every post, after any rule tags, while there is room.
 hashtags = ["#ADSB", "#readsb"]
+# Links to the flight on tracking sites, on a line under the text, in this
+# order. "adsb.fi", "adsb.lol" and "airplanes.live" open tar1090's globe on the
+# aircraft with the day's trace, free and without an account; "flightaware" and
+# "flightradar24" go by callsign, so a flight without one gets no link there.
+# Anonymous aircraft get none. Room is kept for the links before hashtags are
+# added. Nothing in a link says where the receiver is.
+# links = ["adsb.fi"]
 # Clock for ${time}, ${date} and the hours/weekdays rules. Default: system local.
 # timezone = "America/Los_Angeles"
 

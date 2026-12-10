@@ -215,6 +215,9 @@ class PostConfig:
     rules: tuple[Rule, ...] = ()
     #: Clock for ${time}, ${date} and the hours/weekdays conditions.
     tz: tzinfo | None = None
+    #: Tracking sites linked on the last line of each post, in this order;
+    #: the names are the keys of ``post.links.SITES``.
+    links: tuple[str, ...] = ()
 
 
 def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:

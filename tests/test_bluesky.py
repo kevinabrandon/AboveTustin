@@ -73,13 +73,25 @@ class FakeClient:
         ratio = (
             (image_aspect_ratio.width, image_aspect_ratio.height) if image_aspect_ratio else None
         )
+        self.body = text
         self.calls.append(("send_image", text.build_text(), image, image_alt, ratio))
 
     def send_post(self, text):
+        self.body = text
         self.calls.append(("send_post", text.build_text()))
 
 
-def make_poster():
+def links_in(body):
+    """(url, linked text) per link facet; facet indices are UTF-8 byte offsets."""
+    raw = body.build_text().encode()
+    return [
+        (f.features[0].uri, raw[f.index.byte_start : f.index.byte_end].decode())
+        for f in body.build_facets()
+        if hasattr(f.features[0], "uri")
+    ]
+
+
+def make_poster(post_config=POST_CONFIG):
     clients = []
 
     def factory(service):
@@ -88,7 +100,7 @@ def make_poster():
         return client
 
     config = bluesky.BlueskyConfig(handle="above.example.com", app_password="xxxx-xxxx")
-    return bluesky.BlueskyPoster(config, POST_CONFIG, client_factory=factory), clients
+    return bluesky.BlueskyPoster(config, post_config, client_factory=factory), clients
 
 
 def test_login_uses_handle_and_app_password():
@@ -107,6 +119,43 @@ def test_post_with_image_attaches_it_with_summary_alt_text():
     assert text == "SKW4530: 0.2 mi away at 1600 ft, 20:02:31 #ProbablyLanding #ADSB"
     assert image == b"\x89PNG"
     assert alt.startswith("SKW4530, hex A1B2C3: 0.2 mi away at 1,600 ft, 59.7° above the horizon")
+
+
+def test_links_go_on_their_own_line_as_link_facets():
+    poster, clients = make_poster(replace(POST_CONFIG, links=("adsb.fi", "flightaware")))
+    poster.post(Post(SIGHTING))
+    body = clients[0].body
+    assert body.build_text() == (
+        "SKW4530: 0.2 mi away at 1600 ft, 20:02:31 #ProbablyLanding #ADSB\nadsb.fi · FlightAware"
+    )
+    assert links_in(body) == [
+        ("https://globe.adsb.fi/?icao=a1b2c3&showTrace=2026-01-02", "adsb.fi"),
+        ("https://www.flightaware.com/live/flight/SKW4530", "FlightAware"),
+    ]
+    assert [f.features[0].tag for f in body.build_facets() if hasattr(f.features[0], "tag")] == [
+        "ProbablyLanding",
+        "ADSB",
+    ]
+
+
+def test_links_keep_their_room_and_hashtags_give_way():
+    long = replace(
+        POST_CONFIG, template="${flight} " + "x" * 280, links=("adsb.fi",), hashtags=("#ADSB",)
+    )
+    poster, clients = make_poster(long)
+    poster.post(Post(SIGHTING))
+    text = clients[0].body.build_text()
+    assert len(text) <= bluesky.MAX_LENGTH
+    assert text.endswith("\nadsb.fi") and "#ADSB" not in text
+    assert bluesky.footer_length(bluesky.tracking_links(SIGHTING, ("adsb.fi",))) == len("\nadsb.fi")
+    assert bluesky.footer_length([]) == 0
+
+
+def test_no_links_for_an_anonymous_aircraft_and_no_blank_line():
+    poster, clients = make_poster(replace(POST_CONFIG, links=("adsb.fi",)))
+    anon = replace(SIGHTING, closest=replace(CLOSEST, hex="~a1b2c3", flight=None))
+    poster.post(Post(anon))
+    assert "\n" not in clients[0].body.build_text()
 
 
 def test_skipped_post_is_not_sent():
