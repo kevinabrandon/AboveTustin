@@ -73,7 +73,8 @@ photo_wait = "8 s"
 labels_selected_only = false
 ring_distances = ["1 mi", "2 mi", "5 mi"]
 # Playwright browser channel: "chrome" or "msedge" for an installed browser,
-# "" for the chromium that `playwright install chromium` downloads.
+# "" for the chromium that `playwright install chromium` downloads (the Docker
+# image has only that, so set "" there).
 browser_channel = "chrome"
 # The page is reopened this often, while nothing is tracked, to bound its memory.
 reload_after = "1 h"

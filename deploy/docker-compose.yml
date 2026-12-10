@@ -1,0 +1,40 @@
+# AboveTustin as a compose service, written to sit next to an ultrafeeder-style
+# stack: with both services in one compose file, the bot reaches tar1090 at
+# http://ultrafeeder/tar1090/ over the stack's network and publishes no port.
+#
+# Put config.toml in ./config, copied from config.example.toml, pointing at the
+# stack's tar1090 and using the downloaded chromium in place of Google Chrome:
+#
+#   [source]   url = "http://ultrafeeder/tar1090/data/aircraft.json"
+#   [render]   url = "http://ultrafeeder/tar1090/"
+#              browser_channel = ""
+#
+# The sightings log, images and airline list land in the data volume, under
+# /data/abovetustin/, unless the config gives them paths.
+#
+# The container runs as uid 1000, so the file must be readable by that user, or
+# set `user:` below to your own uid:gid. Then:
+#
+#   docker compose run --rm abovetustin check      # config, receiver, browser, login
+#   docker compose up -d abovetustin
+#   docker compose logs -f abovetustin
+#   docker compose run --rm abovetustin compose --last 5
+
+services:
+  abovetustin:
+    image: ghcr.io/kevinabrandon/abovetustin:edge
+    # To build from source instead of pulling:
+    # build: https://github.com/kevinabrandon/AboveTustin.git
+    container_name: abovetustin
+    restart: unless-stopped
+    # Headless chromium wants more than Docker's 64 MB default of shared memory.
+    shm_size: 1gb
+    volumes:
+      - ./config:/config:ro
+      - abovetustin-data:/data
+    # user: "1000:1000"
+    # depends_on:
+    #   - ultrafeeder
+
+volumes:
+  abovetustin-data:

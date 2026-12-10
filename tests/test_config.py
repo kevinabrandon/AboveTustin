@@ -539,7 +539,7 @@ def test_minimal_file_fills_defaults():
     assert cfg.tracker.elevation_alarm_deg == 45.0
     assert cfg.tracker.wait_updates == 4
     assert cfg.source.poll_interval_s == 1.0
-    assert cfg.log_path == config.DEFAULT_LOG_PATH.expanduser()
+    assert cfg.log_path == config.data_dir() / "sightings.jsonl"
     assert cfg.render is not None and cfg.render.browser_channel == "chrome"
 
 
@@ -584,3 +584,22 @@ def test_wrong_types():
         config.parse(MINIMAL.replace("elevation_alarm_deg = 45", 'elevation_alarm_deg = "45"'))
     with pytest.raises(config.ConfigError, match="wait_updates must be a whole number"):
         config.parse(MINIMAL + "wait_updates = 2.5\n")
+
+
+class TestDataDir:
+    def test_under_the_home_directory_by_default(self, monkeypatch):
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+        assert config.data_dir() == Path("~/.local/share/abovetustin").expanduser()
+
+    def test_xdg_data_home_moves_every_default_path(self, monkeypatch):
+        monkeypatch.setenv("XDG_DATA_HOME", "/data")
+        cfg = config.parse(MINIMAL)
+        assert cfg.log_path == Path("/data/abovetustin/sightings.jsonl")
+        assert cfg.image_dir == Path("/data/abovetustin/images")
+        assert cfg.airlines is not None
+        assert cfg.airlines.path == Path("/data/abovetustin/airlines.csv")
+
+    def test_explicit_paths_win(self, monkeypatch):
+        monkeypatch.setenv("XDG_DATA_HOME", "/data")
+        cfg = config.parse(MINIMAL + '[log]\npath = "/elsewhere/log.jsonl"\n')
+        assert cfg.log_path == Path("/elsewhere/log.jsonl")

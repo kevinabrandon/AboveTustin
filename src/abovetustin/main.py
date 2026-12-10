@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -21,7 +22,7 @@ from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
 from abovetustin.post.webhook import WebhookPoster, render_url
 from abovetustin.render import MapImage
-from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
+from abovetustin.render.tar1090 import RenderError, Tar1090Renderer, browser_problem
 from abovetustin.source import readsb
 from abovetustin.source.aeroapi import AeroApi
 from abovetustin.source.airlines import AirlineDirectory
@@ -118,21 +119,29 @@ def poll_loop(
     return sightings
 
 
+def default_config_path() -> Path:
+    """``--config``'s default: ``$ABOVETUSTIN_CONFIG`` when set, as the Docker
+    image sets it, else the path under the home directory."""
+    return Path(os.environ.get("ABOVETUSTIN_CONFIG") or config_module.DEFAULT_PATH)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="abovetustin")
     commands = parser.add_subparsers(dest="command", required=True)
+    config_path = default_config_path()
     run = commands.add_parser("run", help="poll the receiver, log sightings and post them")
-    run.add_argument("--config", type=Path, default=config_module.DEFAULT_PATH)
+    run.add_argument("--config", type=Path, default=config_path)
     run.add_argument("--dry-run", action="store_true", help="log and render, do not post anywhere")
     run.add_argument("-v", "--verbose", action="store_true")
     show = commands.add_parser("compose", help="print the post text for logged sightings")
-    show.add_argument("--config", type=Path, default=config_module.DEFAULT_PATH)
+    show.add_argument("--config", type=Path, default=config_path)
     show.add_argument("--last", type=int, default=10, metavar="N", help="how many, newest last")
     show.add_argument("-v", "--verbose", action="store_true")
     check = commands.add_parser(
-        "check", help="verify the config, the receiver and the Bluesky login, then exit"
+        "check",
+        help="verify the config, the receiver, the browser and the Bluesky login, then exit",
     )
-    check.add_argument("--config", type=Path, default=config_module.DEFAULT_PATH)
+    check.add_argument("--config", type=Path, default=config_path)
     check.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -231,8 +240,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _check(cfg: config_module.Config, verbose: bool = False) -> int:
-    """Fail fast on anything the service would fail on: an unreachable receiver
-    or a bad Bluesky login. Exit status 0 means run will start cleanly.
+    """Fail fast on anything the service would fail on: an unreachable receiver,
+    a browser that will not launch or a bad Bluesky login. Exit status 0 means
+    run will start cleanly.
     Webhooks are not called: the config load validated them, and a display
     that happens to be busy or off should not keep the service down. With
     ``verbose``, each webhook's URL is shown for the last logged sighting."""
@@ -255,6 +265,19 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
             "aircraft database and rules on military cannot match; start it with --db-file "
             "(see deploy/README.md)"
         )
+    if cfg.render is not None:
+        browser = cfg.render.browser_channel or "the downloaded chromium"
+        problem = browser_problem(cfg.render)
+        if problem:
+            log.error(
+                "browser: %s does not launch: %s (browser_channel in [render] names an "
+                'installed browser, or "" for the chromium `playwright install chromium` '
+                "downloads)",
+                browser,
+                problem,
+            )
+            return 1
+        log.info("browser: %s launches", browser)
     if cfg.bluesky is None:
         log.info("bluesky: not configured; run would need --dry-run")
     else:
