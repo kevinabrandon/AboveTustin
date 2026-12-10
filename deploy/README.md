@@ -11,7 +11,8 @@ restarts if it fails, and logs to the journal.
   [readsb](https://github.com/wiedehopf/adsb-scripts/wiki/Automatic-installation-for-readsb),
   [tar1090](https://github.com/wiedehopf/tar1090).
 - Google Chrome (or run `uv run playwright install chromium` and set
-  `browser_channel = ""` in the config).
+  `browser_channel = ""` in the config). `abovetustin check` launches it once to
+  make sure.
 - A config file at `~/.config/abovetustin/config.toml`, copied from
   `config.example.toml`, with the receiver position set and, to post, a
   `[bluesky]` section holding the handle and an app password. Keep it mode 0600.
@@ -71,3 +72,46 @@ to `~/.local/share/abovetustin/images/` by default, posted or not.
 ```sh
 cd ~/src/AboveTustin && git pull && uv sync && systemctl --user restart abovetustin
 ```
+
+## Docker
+
+The image `ghcr.io/kevinabrandon/abovetustin` holds the package, Python 3.12 and
+Playwright's headless chromium with its libraries, built by CI for amd64 and
+arm64: tag `edge` follows `master`, a version tag follows each release. The
+`Dockerfile` at the repository root builds the same image locally
+(`docker build -t abovetustin .`).
+
+The container reads its config from `/config/config.toml` (the `ABOVETUSTIN_CONFIG`
+environment variable sets `--config`'s default) and, with `XDG_DATA_HOME=/data`,
+keeps the sightings log, images and airline list under `/data/abovetustin/`
+unless the config gives them paths. So a config for the container differs from
+the example only in where tar1090 is and in using the downloaded chromium rather
+than Google Chrome:
+
+```toml
+[source]
+url = "http://ultrafeeder/tar1090/data/aircraft.json"   # or wherever tar1090 is
+[render]
+url = "http://ultrafeeder/tar1090/"
+browser_channel = ""
+```
+
+`docker-compose.yml` in this directory is a service written to sit next to an
+[ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder)-style
+stack: in the same compose file, the bot reaches tar1090 by the service's name
+over the stack's network and publishes no port. Copy it beside your stack, put
+`config.toml` in `./config` (readable by uid 1000, which the container runs as,
+or set `user:`), and:
+
+```sh
+docker compose run --rm abovetustin check       # config, receiver, browser, login
+docker compose up -d abovetustin
+docker compose logs -f abovetustin
+docker compose run --rm abovetustin compose --last 5
+docker compose pull abovetustin && docker compose up -d abovetustin   # upgrade
+```
+
+The named volume `abovetustin-data` keeps the log and images across upgrades; a
+bind mount works too, owned by the uid the container runs as. Chromium keeps its
+certificate store there as well, under `pki/`. Headless chromium needs more
+shared memory than Docker's 64 MB default, hence `shm_size: 1gb`.

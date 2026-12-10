@@ -96,6 +96,16 @@ class TestPageUrl:
         assert "Range rings" in tar1090.RECEIVER_LAYERS
 
 
+class TestLaunchOptions:
+    def test_channel_when_configured(self):
+        config = tar1090.RenderConfig(url=CONFIG.url, browser_channel="chrome")
+        assert tar1090.launch_options(config) == {"headless": True, "channel": "chrome"}
+
+    def test_downloaded_chromium_when_the_channel_is_empty(self):
+        config = tar1090.RenderConfig(url=CONFIG.url, browser_channel="")
+        assert tar1090.launch_options(config) == {"headless": True}
+
+
 class TestCentreAndRings:
     def test_grid_centre_is_snapped(self):
         r = tar1090.Tar1090Renderer(CONFIG, (33.7458, -117.8261))

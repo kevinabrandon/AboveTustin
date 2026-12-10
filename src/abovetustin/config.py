@@ -9,6 +9,7 @@ See ``config.example.toml`` at the repository root for every key.
 
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass
 from datetime import time
@@ -34,7 +35,6 @@ from abovetustin.post.webhook import METHODS, URL_ONLY_VARIABLES, WebhookConfig
 from abovetustin.render.tar1090 import CENTER_MODES, PHOTO_SOURCES, RenderConfig
 from abovetustin.source.aeroapi import DEFAULT_URL as DEFAULT_AEROAPI_URL
 from abovetustin.source.aeroapi import AeroApiConfig
-from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
 from abovetustin.source.airlines import AirlineConfig
 from abovetustin.source.photos import PhotoConfig
@@ -52,10 +52,20 @@ from abovetustin.source.routes import DEFAULT_URL as DEFAULT_ROUTES_URL
 from abovetustin.tracker import TrackerConfig
 
 DEFAULT_PATH = Path("~/.config/abovetustin/config.toml")
-DEFAULT_LOG_PATH = Path("~/.local/share/abovetustin/sightings.jsonl")
 DEFAULT_SOURCE_URL = "http://localhost/tar1090/data/aircraft.json"
 DEFAULT_RENDER_URL = "http://localhost/tar1090/"
-DEFAULT_IMAGE_DIR = Path("~/.local/share/abovetustin/images")
+
+
+def data_dir() -> Path:
+    """Where the sightings log, the images and the airline list go unless the
+    config says otherwise: ``$XDG_DATA_HOME/abovetustin`` when that variable
+    is set (the Docker image sets it to ``/data``), else
+    ``~/.local/share/abovetustin``."""
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg) if xdg else Path("~/.local/share").expanduser()
+    return base / "abovetustin"
+
+
 #: The v1 tweet template.
 DEFAULT_TEMPLATE = (
     "#${flight} : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, "
@@ -207,7 +217,7 @@ def parse(text: str) -> Config:
             wait_updates=tracker.integer("wait_updates", 4),
             max_position_age_s=tracker.quantity("max_position_age", "s", "30 s"),
         ),
-        log_path=Path(log.string("path", str(DEFAULT_LOG_PATH))).expanduser(),
+        log_path=Path(log.string("path", str(data_dir() / "sightings.jsonl"))).expanduser(),
         render=(
             RenderConfig(
                 url=render.string("url", DEFAULT_RENDER_URL),
@@ -235,12 +245,12 @@ def parse(text: str) -> Config:
             if render.boolean("enabled", True)
             else None
         ),
-        image_dir=Path(render.string("image_dir", str(DEFAULT_IMAGE_DIR))).expanduser(),
+        image_dir=Path(render.string("image_dir", str(data_dir() / "images"))).expanduser(),
         routes=_routes(routes, has_aeroapi=has_aeroapi),
         airlines=(
             AirlineConfig(
                 url=airlines.string("url", DEFAULT_AIRLINES_URL),
-                path=Path(airlines.string("path", str(DEFAULT_AIRLINES_PATH))).expanduser(),
+                path=Path(airlines.string("path", str(data_dir() / "airlines.csv"))).expanduser(),
                 timeout_s=airlines.quantity("timeout", "s", "30 s"),
                 refresh_s=airlines.quantity("refresh", "s", "30 d"),
             )

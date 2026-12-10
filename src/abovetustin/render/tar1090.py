@@ -274,6 +274,31 @@ def _seed(photo: Photo | None) -> list[dict[str, object]]:
     ]
 
 
+def launch_options(config: RenderConfig) -> dict[str, object]:
+    """Playwright's launch arguments: headless, in the configured browser channel
+    when there is one, else the chromium Playwright downloaded."""
+    launch: dict[str, object] = {"headless": True}
+    if config.browser_channel:
+        launch["channel"] = config.browser_channel
+    return launch
+
+
+def browser_problem(config: RenderConfig) -> str | None:
+    """Launch the configured browser and close it again. Returns None when it
+    works, else the first line of Playwright's error, such as the browser not
+    being installed. The ``check`` command uses it so a wrong browser_channel
+    fails at start-up instead of at the first sighting."""
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    try:
+        with sync_playwright() as playwright:
+            playwright.chromium.launch(**launch_options(config)).close()
+    except PlaywrightError as exc:
+        return str(exc).strip().splitlines()[0]
+    return None
+
+
 class Tar1090Renderer:
     """Keeps a browser page open on tar1090 and screenshots selected aircraft.
 
@@ -311,10 +336,7 @@ class Tar1090Renderer:
 
     def _open(self) -> None:
         assert self._playwright is not None
-        launch: dict[str, object] = {"headless": True}
-        if self.config.browser_channel:
-            launch["channel"] = self.config.browser_channel
-        self._browser = self._playwright.chromium.launch(**launch)
+        self._browser = self._playwright.chromium.launch(**launch_options(self.config))
         self._page = self._browser.new_page(
             viewport={"width": self.config.width_px, "height": self.config.height_px}
         )

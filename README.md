@@ -32,9 +32,10 @@ uv run abovetustin run                # post them
 ```
 
 `deploy/README.md` covers running it as a systemd service that starts at boot and
-restarts on failure. `abovetustin compose` shows what recent sightings would post
-as, for tuning the template and rules. Prefer a container? A Docker image is on
-the list below.
+restarts on failure, and as a Docker container from
+`ghcr.io/kevinabrandon/abovetustin`, with a compose file for sitting next to an
+ultrafeeder-style stack. `abovetustin compose` shows what recent sightings would
+post as, for tuning the template and rules.
 
 ## How it works
 
@@ -97,9 +98,6 @@ of your own.
 - [ ] X posts
 - [ ] Other photo sources beside planespotters.net, so a post might carry
       several photos of the aircraft with the map
-- [ ] A Docker image, for running next to an ultrafeeder-style compose stack:
-      Playwright's Python image plus this package, the config mounted in, the log
-      and images on a volume
 
 ## History
 

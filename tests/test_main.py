@@ -357,6 +357,11 @@ def test_tracking_and_sighting_are_logged(caplog):
 
 
 class TestCli:
+    @pytest.fixture(autouse=True)
+    def browser_launches(self, monkeypatch):
+        """check launches the browser; these tests have none."""
+        monkeypatch.setattr(main, "browser_problem", lambda render: None)
+
     def test_missing_config_is_a_usage_error(self, tmp_path, capsys):
         with pytest.raises(SystemExit) as exc:
             main.main(["run", "--config", str(tmp_path / "none.toml"), "--dry-run"])
@@ -440,6 +445,60 @@ class TestCli:
             assert main.main(["check", "--config", str(cfg)]) == 0
         assert "receiver: 1 aircraft with positions" in caplog.text
         assert "config ok" in caplog.text
+
+    def test_config_path_comes_from_the_environment(self, tmp_path, capsys, monkeypatch):
+        cfg = tmp_path / "docker.toml"
+        cfg.write_text(self.MINIMAL)
+        monkeypatch.setattr(
+            main.readsb, "fetch", lambda url, receiver, timeout_s: snapshots(None)[0]
+        )
+        monkeypatch.setenv("ABOVETUSTIN_CONFIG", str(cfg))
+        assert main.main(["check"]) == 0
+        monkeypatch.setenv("ABOVETUSTIN_CONFIG", str(tmp_path / "none.toml"))
+        with pytest.raises(SystemExit):
+            main.main(["check"])
+        assert "none.toml" in capsys.readouterr().err
+        monkeypatch.delenv("ABOVETUSTIN_CONFIG")
+        assert main.default_config_path() == main.config_module.DEFAULT_PATH
+
+    def test_check_reports_the_browser(self, tmp_path, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + '[render]\nbrowser_channel = ""\n')
+        monkeypatch.setattr(
+            main.readsb, "fetch", lambda url, receiver, timeout_s: snapshots(None)[0]
+        )
+        with caplog.at_level(logging.INFO, logger="abovetustin"):
+            assert main.main(["check", "--config", str(cfg)]) == 0
+        assert "browser: the downloaded chromium launches" in caplog.text
+
+    def test_check_fails_on_a_browser_that_does_not_launch(self, tmp_path, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + '[render]\nbrowser_channel = "chrome"\n')
+        monkeypatch.setattr(
+            main.readsb, "fetch", lambda url, receiver, timeout_s: snapshots(None)[0]
+        )
+        monkeypatch.setattr(
+            main, "browser_problem", lambda render: "Chromium distribution 'chrome' is not found"
+        )
+        with caplog.at_level(logging.ERROR, logger="abovetustin"):
+            assert main.main(["check", "--config", str(cfg)]) == 1
+        assert "browser: chrome does not launch: Chromium distribution" in caplog.text
+        assert "browser_channel" in caplog.text
+
+    def test_check_skips_the_browser_when_rendering_is_off(self, tmp_path, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + "[render]\nenabled = false\n")
+        monkeypatch.setattr(
+            main.readsb, "fetch", lambda url, receiver, timeout_s: snapshots(None)[0]
+        )
+
+        def never(render):
+            raise AssertionError("browser checked with rendering off")
+
+        monkeypatch.setattr(main, "browser_problem", never)
+        with caplog.at_level(logging.INFO, logger="abovetustin"):
+            assert main.main(["check", "--config", str(cfg)]) == 0
+        assert "browser:" not in caplog.text
 
     def test_check_fails_on_unreachable_receiver(self, tmp_path, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"
