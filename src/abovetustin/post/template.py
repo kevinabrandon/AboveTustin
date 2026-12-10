@@ -69,6 +69,9 @@ VARIABLES = {
 
 UNKNOWN = "?"
 
+#: Where the aircraft photo goes among a post's images: nowhere, after the map or before it.
+PHOTO_PLACEMENTS = ("none", "after", "before")
+
 #: ADS-B emitter categories, in words.
 CATEGORIES = {
     "A1": "light",
@@ -218,6 +221,9 @@ class PostConfig:
     #: Tracking sites linked on the last line of each post, in this order;
     #: the names are the keys of ``post.links.SITES``.
     links: tuple[str, ...] = ()
+    #: One of PHOTO_PLACEMENTS: whether the aircraft photo is an image of the
+    #: post and on which side of the map.
+    photo: str = "none"
 
 
 def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:

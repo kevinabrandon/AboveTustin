@@ -24,7 +24,7 @@ from abovetustin.render.tar1090 import RenderError, Tar1090Renderer
 from abovetustin.source import readsb
 from abovetustin.source.aeroapi import AeroApi
 from abovetustin.source.airlines import AirlineDirectory
-from abovetustin.source.photos import PhotoConfig, PhotoLookup
+from abovetustin.source.photos import Photo, PhotoLookup
 from abovetustin.source.route_chain import Plausibility, RouteChain, RouteSource
 from abovetustin.source.routes import (
     FLIGHTAWARE,
@@ -43,6 +43,8 @@ Sink = Callable[[Post], None]
 Render = Callable[[Sighting], MapImage | None]
 #: Adds what the receiver could not know, such as the route, to a completed sighting.
 Enrich = Callable[[Sighting], Sighting]
+#: Finds a photo of the aircraft for the post, or None.
+FindPhoto = Callable[[Sighting], Photo | None]
 #: Why a sighting should be logged but not posted, or None to post it.
 Skip = Callable[[Sighting], str | None]
 
@@ -56,13 +58,14 @@ def poll_loop(
     enrich: Enrich | None = None,
     skip: Skip | None = None,
     render: Render | None = None,
+    photo: FindPhoto | None = None,
     when_idle: Callable[[], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     max_polls: int | None = None,
 ) -> int:
     """Poll ``fetch`` every ``interval_s``, feed the tracker, pass each
-    completed sighting through ``enrich``, render an image for it and hand the
-    post to every sink. A sighting ``skip`` gives a reason for goes to the
+    completed sighting through ``enrich``, render an image for it, find its
+    ``photo`` and hand the post to every sink. A sighting ``skip`` gives a reason for goes to the
     sinks unrendered and marked, so the log keeps it and the posters leave it.
     Returns the number of sightings. A failing fetch is logged and skipped; a
     failing sink is logged and the others still run.
@@ -98,7 +101,11 @@ def poll_loop(
                     post = Post(sighting, skipped_by=reason)
                 else:
                     log.info("sighting %s", summary(sighting))
-                    post = Post(sighting, render(sighting) if render is not None else None)
+                    post = Post(
+                        sighting,
+                        render(sighting) if render is not None else None,
+                        photo(sighting) if photo is not None else None,
+                    )
                 for sink in sinks:
                     try:
                         sink(post)
@@ -188,15 +195,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     def skip(sighting: Sighting) -> str | None:
         return skipped_by(sighting, cfg.post)
 
+    photos = None if cfg.photos is None else PhotoLookup(cfg.photos)
+    find_photo = None if photos is None or cfg.post.photo == "none" else _find_photo(photos)
     try:
         if cfg.render is None:
-            poll_loop(fetch, tracker, sinks, cfg.source.poll_interval_s, enrich=enrich, skip=skip)
-        else:
-            photos = (
-                PhotoLookup(PhotoConfig(contact=cfg.render.operator_contact))
-                if cfg.render.info_panel and cfg.render.photo_source == "planespotters"
-                else None
+            poll_loop(
+                fetch,
+                tracker,
+                sinks,
+                cfg.source.poll_interval_s,
+                enrich=enrich,
+                skip=skip,
+                photo=find_photo,
             )
+        else:
             with Tar1090Renderer(cfg.render, cfg.receiver) as renderer:
                 poll_loop(
                     fetch,
@@ -206,6 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     enrich=enrich,
                     skip=skip,
                     render=lambda s: _render_or_none(renderer, s, photos),
+                    photo=find_photo,
                     when_idle=renderer.reload_if_stale,
                 )
     except KeyboardInterrupt:
@@ -339,6 +352,16 @@ def _enrich(routes: RouteChain | None, airlines: AirlineDirectory | None) -> Enr
         return replace(sighting, route=route, operator=operator)
 
     return enrich
+
+
+def _find_photo(photos: PhotoLookup) -> FindPhoto:
+    """The post's photo hook: the planespotters.net photo for the aircraft, cached
+    by address, so the renderer's own lookup for the panel costs nothing more."""
+
+    def find(sighting: Sighting) -> Photo | None:
+        return photos.lookup(sighting.closest.hex)
+
+    return find
 
 
 def _render_or_none(

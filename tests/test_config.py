@@ -400,6 +400,28 @@ def test_post_links():
         config.parse(MINIMAL + '[post]\nlinks = ["adsb.fi", "adsb.fi"]\n')
 
 
+def test_post_photo_and_the_lookup_it_needs():
+    from abovetustin.source.photos import PhotoConfig
+
+    plain = config.parse(MINIMAL)
+    assert plain.post.photo == "none" and plain.photos is None
+    cfg = config.parse(
+        MINIMAL + '[post]\nphoto = "after"\n[render]\noperator_contact = "https://x.org"\n'
+    )
+    assert cfg.post.photo == "after" and cfg.photos == PhotoConfig(contact="https://x.org")
+    with pytest.raises(config.ConfigError, match='photo = "before" needs \\[render\\] operator'):
+        config.parse(MINIMAL + '[post]\nphoto = "before"\n')
+    with pytest.raises(config.ConfigError, match="photo must be one of none, after, before"):
+        config.parse(MINIMAL + '[post]\nphoto = "beside"\n')
+    # The map panel's planespotters photo wants the lookup too; with the panel off, nothing does.
+    panel = MINIMAL + (
+        '[render]\ninfo_panel = true\nphoto_source = "planespotters"\noperator_contact = "x@y.z"\n'
+    )
+    assert config.parse(panel).photos == PhotoConfig(contact="x@y.z")
+    assert config.parse(panel.replace("info_panel = true\n", "")).photos is None
+    assert config.parse(panel.replace("[render]\n", "[render]\nenabled = false\n")).photos is None
+
+
 def test_photo_source():
     cfg = config.parse(
         MINIMAL + '[render]\nphoto_source = "planespotters"\noperator_contact = "https://x.org"\n'

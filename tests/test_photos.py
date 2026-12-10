@@ -107,6 +107,40 @@ def test_small_thumbnail_when_no_large_one():
     assert photo is not None and photo.media_type == "image/jpeg" and photo.data == b"img"
 
 
+def test_thumbnail_size_is_kept_when_the_site_gives_both_sides():
+    doc = {
+        "photos": [
+            {
+                "thumbnail_large": {
+                    "src": "https://t.example/big.jpg",
+                    "size": {"width": 420, "height": 280},
+                },
+                "link": "l",
+                "photographer": "p",
+            }
+        ]
+    }
+    fetch = FakeFetch(
+        {
+            API: (json.dumps(doc).encode(), "application/json"),
+            "https://t.example/big.jpg": (b"img", "image/jpeg"),
+        }
+    )
+    photo = PhotoLookup(PhotoConfig(contact="x@y.z"), fetch).lookup("ac4d05")
+    assert (photo.width_px, photo.height_px) == (420, 280)
+
+
+def test_thumbnail_size_is_unknown_without_a_height():
+    fetch = FakeFetch(
+        {
+            API: (json.dumps(DOCUMENT).encode(), "application/json"),
+            "https://t.example/1874157_280.jpg": (b"\xff\xd8jpeg", "image/jpeg"),
+        }
+    )
+    photo = PhotoLookup(PhotoConfig(contact="x@y.z"), fetch).lookup("ac4d05")
+    assert (photo.width_px, photo.height_px) == (None, None)
+
+
 @pytest.mark.parametrize("doc", [{"photos": [{"link": "l"}]}, {}, {"photos": None}])
 def test_unusable_answers_are_none(doc):
     fetch = FakeFetch({API: (json.dumps(doc).encode(), "application/json")})

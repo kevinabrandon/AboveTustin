@@ -74,7 +74,8 @@ Each sighting is filled in from beyond the receiver:
   source allows.
 * **Aircraft type, operator, owner and year**, from readsb's aircraft database.
 * **A photo** of the airframe from [planespotters.net](https://www.planespotters.net),
-  with the photographer's credit, drawn on the map image.
+  with the photographer's credit: drawn on the map image, or posted as a second
+  image after the map (or before it) with the credit on the links line, or both.
 
 The map image comes from [tar1090](https://github.com/wiedehopf/tar1090) through a
 headless browser, so it looks like the map you already watch. It can be framed on a
@@ -90,11 +91,8 @@ of your own.
 ## What's next
 
 - [ ] X posts
-- [ ] The planespotters.net photo as its own image in the post, beside the map
-      instead of drawn on it. A post would then carry the map, the photo or both,
-      both whenever a photo is available, in the order the config says. Other
-      photo sources could follow, so a post might carry several photos of the
-      aircraft with the map
+- [ ] Other photo sources beside planespotters.net, so a post might carry
+      several photos of the aircraft with the map
 - [ ] A Docker image, for running next to an ultrafeeder-style compose stack:
       Playwright's Python image plus this package, the config mounted in, the log
       and images on a volume

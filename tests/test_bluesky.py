@@ -6,6 +6,7 @@ from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post, bluesky
 from abovetustin.post.template import PostConfig, Rule
 from abovetustin.render import MapImage
+from abovetustin.source.photos import Photo
 from abovetustin.tracker import Sighting
 
 T0 = datetime(2026, 1, 2, 4, 2, 31, tzinfo=UTC)
@@ -32,6 +33,14 @@ CLOSEST = Aircraft(
 )
 SIGHTING = Sighting(CLOSEST, T0 - timedelta(seconds=12), T0 + timedelta(seconds=9), 22)
 IMAGE = MapImage(b"\x89PNG", "image/png", 1280, 720)
+PHOTO = Photo(
+    b"\xff\xd8photo",
+    "image/jpeg",
+    "https://www.planespotters.net/photo/1/x",
+    "Ruoyang Yan",
+    420,
+    280,
+)
 POST_CONFIG = PostConfig(
     template="${flight}: ${dist_mi} mi away at ${alt_ft} ft, ${time}",
     hashtags=("#ADSB",),
@@ -79,6 +88,11 @@ class FakeClient:
     def send_post(self, text):
         self.body = text
         self.calls.append(("send_post", text.build_text()))
+
+    def send_images(self, text, images, image_alts=None, image_aspect_ratios=None):
+        ratios = [None if r is None else (r.width, r.height) for r in image_aspect_ratios or []]
+        self.body = text
+        self.calls.append(("send_images", text.build_text(), images, image_alts, ratios))
 
 
 def links_in(body):
@@ -155,6 +169,51 @@ def test_no_links_for_an_anonymous_aircraft_and_no_blank_line():
     poster, clients = make_poster(replace(POST_CONFIG, links=("adsb.fi",)))
     anon = replace(SIGHTING, closest=replace(CLOSEST, hex="~a1b2c3", flight=None))
     poster.post(Post(anon))
+    assert "\n" not in clients[0].body.build_text()
+
+
+def test_photo_follows_the_map_with_the_photographer_credited():
+    poster, clients = make_poster(replace(POST_CONFIG, photo="after", links=("adsb.fi",)))
+    poster.post(Post(SIGHTING, IMAGE, PHOTO))
+    kind, text, images, alts, ratios = clients[0].calls[-1]
+    assert kind == "send_images"
+    assert images == [b"\x89PNG", b"\xff\xd8photo"]
+    assert ratios == [(1280, 720), (420, 280)]
+    assert alts[0].startswith("SKW4530, hex A1B2C3: 0.2 mi away")
+    assert alts[1] == "Photo of SKW4530 by Ruoyang Yan, from planespotters.net"
+    assert text.endswith("\nadsb.fi · photo: Ruoyang Yan")
+    assert links_in(clients[0].body)[-1] == (
+        "https://www.planespotters.net/photo/1/x",
+        "photo: Ruoyang Yan",
+    )
+
+
+def test_photo_before_the_map_or_alone_without_one():
+    poster, clients = make_poster(replace(POST_CONFIG, photo="before"))
+    poster.post(Post(SIGHTING, IMAGE, PHOTO))
+    assert clients[0].calls[-1][2] == [b"\xff\xd8photo", b"\x89PNG"]
+    poster.post(Post(SIGHTING, photo=PHOTO))
+    kind, text, image, alt, ratio = clients[0].calls[-1]
+    assert (kind, image, ratio) == ("send_image", b"\xff\xd8photo", (420, 280))
+    assert text.endswith("\nphoto: Ruoyang Yan")
+
+
+def test_photo_left_out_unless_asked_for():
+    poster, clients = make_poster(POST_CONFIG)
+    poster.post(Post(SIGHTING, IMAGE, PHOTO))
+    assert clients[0].calls[-1][0] == "send_image" and clients[0].calls[-1][2] == b"\x89PNG"
+    assert "photo:" not in clients[0].body.build_text()
+
+
+def test_photo_without_a_size_or_a_name():
+    poster, clients = make_poster(replace(POST_CONFIG, photo="after"))
+    bare = replace(PHOTO, width_px=None, height_px=None, photographer="")
+    poster.post(Post(SIGHTING, IMAGE, bare))
+    kind, text, images, alts, ratios = clients[0].calls[-1]
+    assert ratios == [(1280, 720), None]
+    assert alts[1] == "Photo of SKW4530 by an unnamed photographer, from planespotters.net"
+    assert text.endswith("\nphoto: planespotters.net")
+    poster.post(Post(SIGHTING, IMAGE, replace(bare, link="")))
     assert "\n" not in clients[0].body.build_text()
 
 

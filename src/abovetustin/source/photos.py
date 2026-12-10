@@ -9,6 +9,10 @@ the page never has to reach the photo host either.
 
 Answers, including "no photo", are cached by address for ``cache_s``.
 Anything that fails yields no photo rather than an error.
+
+The same photo can go into the post as an image of its own (``[post]
+photo``), with the photographer credited and the photo's page linked, as
+the site asks of anyone showing its pictures.
 """
 
 from __future__ import annotations
@@ -45,6 +49,9 @@ class Photo:
     #: The photo's page, for the link under it.
     link: str
     photographer: str
+    #: Pixel size of the thumbnail, when the site said.
+    width_px: int | None = None
+    height_px: int | None = None
 
     @property
     def data_url(self) -> str:
@@ -105,11 +112,17 @@ class PhotoLookup:
         if not src:
             return None
         data, media_type = self._fetch(str(src), self._agent, self.config.timeout_s)
+        size = thumb.get("size") if isinstance(thumb, dict) else None
+        width, height = (None, None)
+        if isinstance(size, dict) and size.get("width") and size.get("height"):
+            width, height = int(size["width"]), int(size["height"])
         return Photo(
             data=data,
             media_type=media_type or "image/jpeg",
             link=str(entry.get("link") or ""),
             photographer=str(entry.get("photographer") or ""),
+            width_px=width,
+            height_px=height,
         )
 
     def _expire(self, now_s: float) -> None:
