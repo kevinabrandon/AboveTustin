@@ -226,6 +226,38 @@ def test_render_result_travels_with_the_post():
     assert seen[0].image_name == "20260101T000000Z_a1b2c3.jpg"
 
 
+def test_seen_count_is_attached_and_grows_with_each_posted_sighting():
+    from abovetustin.post.seen import SeenCounter
+
+    counter = SeenCounter({"a1b2c3": 2})
+    enrich = main._enrich(None, None, counter)
+    seen = []
+    main.poll_loop(
+        FakeSource(snapshots(800.0, None, None, 800.0, None, None)),
+        Tracker(CONFIG),
+        [counter.post, seen.append],
+        0,
+        enrich=enrich,
+        sleep=lambda s: None,
+        max_polls=6,
+    )
+    assert [p.sighting.seen for p in seen] == [3, 4]
+    # Skipped sightings are numbered but not counted.
+    seen.clear()
+    main.poll_loop(
+        FakeSource(snapshots(800.0, None, None, 800.0, None, None)),
+        Tracker(CONFIG),
+        [counter.post, seen.append],
+        0,
+        enrich=enrich,
+        skip=lambda s: "post.rules[0]",
+        sleep=lambda s: None,
+        max_polls=6,
+    )
+    assert [p.sighting.seen for p in seen] == [5, 5]
+    assert main._enrich(None, None)(seen[0].sighting).seen is None
+
+
 def test_photo_travels_with_the_post_and_is_not_sought_for_skipped_sightings():
     from abovetustin.source.photos import Photo
 

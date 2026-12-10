@@ -64,6 +64,10 @@ class Sighting:
     route: Route | None = None
     #: The airline flying the callsign, when the designator is known.
     operator: str | None = None
+    #: Posted sightings of this aircraft including this one, 1 the first
+    #: time, from the bot's own log; None for an anonymous address or when
+    #: nobody counted.
+    seen: int | None = None
 
 
 @dataclass(slots=True)

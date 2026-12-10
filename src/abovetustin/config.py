@@ -94,11 +94,13 @@ _RULE_LISTS = {
     "route_source": "route_sources",
 }
 _RULE_YEARS = ("year_min", "year_max")
+_RULE_COUNTS = ("seen_min", "seen_max")
 _RULE_KEYS = (
     {"tag", "template", "skip", "hours", "weekdays"}
     | set(_RULE_AIRPORTS)
     | set(_RULE_LISTS)
     | set(_RULE_YEARS)
+    | set(_RULE_COUNTS)
     | set(_RULE_QUANTITIES)
     | set(_RULE_ANGLES)
     | set(_RULE_FLAGS)
@@ -366,7 +368,7 @@ def _rule(post: _Section, index: int, raw: Any, name: str | None = None) -> Rule
     for key in _RULE_FLAGS:
         if key in section.table:
             fields[key] = section.boolean(key, False)
-    for key in _RULE_YEARS:
+    for key in (*_RULE_YEARS, *_RULE_COUNTS):
         if key in section.table:
             fields[key] = section.integer(key)
     for key, field in _RULE_LISTS.items():

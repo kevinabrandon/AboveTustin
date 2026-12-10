@@ -19,11 +19,16 @@ from abovetustin.post import Post
 from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
-#: 2 added ``route``; a schema 1 record reads back with no route.
-SCHEMA_VERSION = 2
+#: 2 added ``route``; a schema 1 record reads back with no route. 3 added
+#: ``posted`` (whether the sighting went to the posters, or was skipped by a
+#: rule) and ``seen``; an older record has neither, and ``post.seen`` judges
+#: it by the current skip rules.
+SCHEMA_VERSION = 3
 
 
-def record(sighting: Sighting, image_name: str | None = None) -> dict[str, Any]:
+def record(
+    sighting: Sighting, image_name: str | None = None, posted: bool | None = None
+) -> dict[str, Any]:
     """The JSON-ready form of a sighting."""
     closest = asdict(sighting.closest)
     closest["observed_at"] = sighting.closest.observed_at.isoformat()
@@ -33,6 +38,8 @@ def record(sighting: Sighting, image_name: str | None = None) -> dict[str, Any]:
         "last_seen_at": sighting.last_seen_at.isoformat(),
         "samples": sighting.samples,
         "image": image_name,
+        "posted": posted,
+        "seen": sighting.seen,
         "closest": closest,
         "route": None if sighting.route is None else asdict(sighting.route),
         "operator": sighting.operator,
@@ -50,6 +57,7 @@ def from_record(record: dict[str, Any]) -> Sighting:
         samples=int(record["samples"]),
         route=_route(record.get("route")),
         operator=record.get("operator"),
+        seen=record.get("seen"),
     )
 
 
@@ -64,13 +72,18 @@ def _route(data: dict[str, Any] | None) -> Route | None:
     )
 
 
-def read(path: Path) -> Iterator[tuple[Sighting, str | None]]:
-    """Every sighting in a log file, oldest first, with its image name."""
+def records(path: Path) -> Iterator[dict[str, Any]]:
+    """Every record in a log file as written, oldest first."""
     with path.open() as f:
         for line in f:
             if line.strip():
-                rec = json.loads(line)
-                yield from_record(rec), rec.get("image")
+                yield json.loads(line)
+
+
+def read(path: Path) -> Iterator[tuple[Sighting, str | None]]:
+    """Every sighting in a log file, oldest first, with its image name."""
+    for rec in records(path):
+        yield from_record(rec), rec.get("image")
 
 
 class JsonlLog:
@@ -79,6 +92,7 @@ class JsonlLog:
 
     def post(self, post: Post) -> None:
         image_name = post.image_name if post.image is not None else None
+        rec = record(post.sighting, image_name, posted=post.skipped_by is None)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a") as f:
-            f.write(json.dumps(record(post.sighting, image_name), separators=(",", ":")) + "\n")
+            f.write(json.dumps(rec, separators=(",", ":")) + "\n")

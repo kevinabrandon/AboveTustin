@@ -64,7 +64,13 @@ def test_example_file_parses():
         "#Interesting",
         None,
         None,
+        "#FirstSighting",
+        "#Regular",
+        "#FrequentFlyer",
     ]
+    assert (cfg.post.rules[19].seen_min, cfg.post.rules[19].seen_max) == (None, 1)
+    assert (cfg.post.rules[20].seen_min, cfg.post.rules[20].seen_max) == (5, 9)
+    assert (cfg.post.rules[21].seen_min, cfg.post.rules[21].seen_max) == (10, None)
     assert cfg.post.rules[11].skip is True and cfg.post.rules[11].military is False
     assert cfg.post.rules[11].altitude_min_m == pytest.approx(7620.0)
     assert cfg.post.rules[12].military is True and cfg.post.rules[12].skip is False
@@ -388,6 +394,13 @@ class TestRoutesSection:
         assert cfg.post.rules[0].route_known is None
         with pytest.raises(config.ConfigError, match="route_known must be true or false"):
             config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = "yes"\n')
+
+
+def test_rule_seen_counts_are_integers():
+    cfg = config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nseen_min = 2\nseen_max = 4\n')
+    assert (cfg.post.rules[0].seen_min, cfg.post.rules[0].seen_max) == (2, 4)
+    with pytest.raises(config.ConfigError, match="seen_min"):
+        config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nseen_min = "two"\n')
 
 
 def test_post_links():

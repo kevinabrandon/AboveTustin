@@ -59,6 +59,10 @@ Under the text, a line of links can take the reader to the flight on adsb.fi
 (tar1090's globe with the day's trace, free), adsb.lol, airplanes.live,
 FlightAware or Flightradar24, whichever the config lists.
 
+The bot also remembers how often it has posted each aircraft, counted from its
+own log, so a template or a rule can say when one is back (`${seen}`,
+`seen_min`): a first sighting, a regular, a frequent flyer.
+
 The text comes from a template, and rules in the config add hashtags, swap in a
 different template or skip the post altogether, by altitude, distance, speed,
 heading, time of day, aircraft type, operator, age, military flag or whether the
