@@ -226,6 +226,41 @@ def test_render_result_travels_with_the_post():
     assert seen[0].image_name == "20260101T000000Z_a1b2c3.jpg"
 
 
+def test_photo_travels_with_the_post_and_is_not_sought_for_skipped_sightings():
+    from abovetustin.source.photos import Photo
+
+    photo = Photo(b"p", "image/jpeg", "l", "who")
+    asked = []
+
+    def find(sighting):
+        asked.append(sighting.closest.hex)
+        return photo
+
+    seen = []
+    main.poll_loop(
+        FakeSource(snapshots(800.0, None, None)),
+        Tracker(CONFIG),
+        [seen.append],
+        0,
+        photo=find,
+        sleep=lambda s: None,
+        max_polls=3,
+    )
+    assert seen[0].photo == photo and asked == ["a1b2c3"]
+    seen.clear()
+    main.poll_loop(
+        FakeSource(snapshots(800.0, None, None)),
+        Tracker(CONFIG),
+        [seen.append],
+        0,
+        skip=lambda s: "post.rules[0]",
+        photo=find,
+        sleep=lambda s: None,
+        max_polls=3,
+    )
+    assert seen[0].photo is None and asked == ["a1b2c3"]
+
+
 def test_when_idle_runs_only_with_nothing_tracked():
     source = FakeSource(snapshots(None, 800.0, 800.0, None, None, None))
     idle_polls = []

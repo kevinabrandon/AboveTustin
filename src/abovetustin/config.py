@@ -22,6 +22,7 @@ from abovetustin.geomath import LatLonDeg
 from abovetustin.post.bluesky import BlueskyConfig
 from abovetustin.post.links import SITES as LINK_SITES
 from abovetustin.post.template import (
+    PHOTO_PLACEMENTS,
     VARIABLES,
     PostConfig,
     Rule,
@@ -36,6 +37,7 @@ from abovetustin.source.aeroapi import AeroApiConfig
 from abovetustin.source.airlines import DEFAULT_PATH as DEFAULT_AIRLINES_PATH
 from abovetustin.source.airlines import DEFAULT_URL as DEFAULT_AIRLINES_URL
 from abovetustin.source.airlines import AirlineConfig
+from abovetustin.source.photos import PhotoConfig
 from abovetustin.source.routes import (
     DEFAULT_CONTACT,
     DEFAULT_ORDER,
@@ -131,6 +133,9 @@ class Config:
     airlines: AirlineConfig | None
     #: None without an [aeroapi] section: no paid route lookups.
     aeroapi: AeroApiConfig | None
+    #: planespotters.net lookups, for the map's panel and the post's own photo;
+    #: None when neither wants one.
+    photos: PhotoConfig | None
     post: PostConfig
     #: Fired for each posted sighting they want; see ``post.webhook``.
     webhooks: tuple[WebhookConfig, ...]
@@ -164,14 +169,24 @@ def parse(text: str) -> Config:
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
 
-    if (
-        render.string("photo_source", "planespotting") == "planespotters"
-        and not render.string("operator_contact", "").strip()
-    ):
+    operator_contact = render.string("operator_contact", "").strip()
+    photo_source = render.string("photo_source", "planespotting")
+    photo_placement = post.choice("photo", PHOTO_PLACEMENTS, "none")
+    needs_contact = "planespotters.net requires a URL or email for whoever runs the bot in the "
+    "User-Agent of every lookup"
+    if photo_source == "planespotters" and not operator_contact:
         raise ConfigError(
-            '[render] photo_source = "planespotters" needs operator_contact: planespotters.net '
-            "requires a URL or email for whoever runs the bot in the User-Agent of every lookup"
+            f'[render] photo_source = "planespotters" needs operator_contact: {needs_contact}'
         )
+    if photo_placement != "none" and not operator_contact:
+        raise ConfigError(
+            f'[post] photo = "{photo_placement}" needs [render] operator_contact: {needs_contact}'
+        )
+    panel_photo = (
+        render.boolean("enabled", True)
+        and render.boolean("info_panel", False)
+        and photo_source == "planespotters"
+    )
 
     rules = tuple(_rule(post, i, raw) for i, raw in enumerate(post.tables("rules")))
     webhooks = tuple(_webhook(post, i, raw, rules) for i, raw in enumerate(post.tables("webhooks")))
@@ -241,12 +256,18 @@ def parse(text: str) -> Config:
             if has_aeroapi
             else None
         ),
+        photos=(
+            PhotoConfig(contact=operator_contact)
+            if photo_placement != "none" or panel_photo
+            else None
+        ),
         post=PostConfig(
             template=post.template("template", DEFAULT_TEMPLATE),
             hashtags=tuple(post.strings("hashtags", [])),
             rules=rules,
             tz=post.timezone("timezone"),
             links=_links(post),
+            photo=photo_placement,
         ),
         webhooks=webhooks,
         bluesky=(

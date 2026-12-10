@@ -61,9 +61,10 @@ info_panel = false
 # operator_contact) or "none".
 photo_source = "planespotting"
 # planespotters.net asks automated clients to say who runs them: a URL or email
-# for you, the operator, sent in the User-Agent with every photo lookup. It is
-# not the photographer's credit (that comes back with each photo and is drawn
-# under it), and it must be yours, not this project's.
+# for you, the operator, sent in the User-Agent with every photo lookup, for
+# this panel and for [post] photo alike. It is not the photographer's credit
+# (that comes back with each photo and is drawn under it), and it must be
+# yours, not this project's.
 # operator_contact = "https://example.org/about-my-bot"
 # With the panel on, wait up to this long for the aircraft photo to load before
 # taking the screenshot; it goes ahead without the photo when the site is slow.
@@ -172,6 +173,13 @@ hashtags = ["#ADSB", "#readsb"]
 # Anonymous aircraft get none. Room is kept for the links before hashtags are
 # added. Nothing in a link says where the receiver is.
 # links = ["adsb.fi"]
+# A photo of the airframe from planespotters.net as an image of the post:
+# "after" the map (alone when there is no map), "before" it, or "none" (the
+# default). The photographer is credited on the links line, linked to the
+# photo's page, as planespotters.net asks of anyone showing its pictures. Needs
+# operator_contact in [render], whether or not the map's own panel shows a
+# photo (photo_source).
+# photo = "after"
 # Clock for ${time}, ${date} and the hours/weekdays rules. Default: system local.
 # timezone = "America/Los_Angeles"
 

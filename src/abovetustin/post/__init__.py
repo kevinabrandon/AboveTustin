@@ -5,15 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from abovetustin.render import MapImage
+from abovetustin.source.photos import Photo
 from abovetustin.tracker import Sighting
 
 
 @dataclass(frozen=True, slots=True)
 class Post:
-    """A completed sighting and its map image, if one was rendered."""
+    """A completed sighting, its map image if one was rendered, and a photo
+    of the aircraft if one was found."""
 
     sighting: Sighting
     image: MapImage | None = None
+    photo: Photo | None = None
     #: Set when a skip rule matched: the sighting is logged but not posted.
     skipped_by: str | None = None
 
