@@ -197,6 +197,16 @@ class TestVariables:
         assert template.variables(SIGHTING, PACIFIC)["time"] == "20:02:31"
 
 
+class TestSeenVariables:
+    def test_counts_and_unknown(self):
+        v = template.variables(replace(SIGHTING, seen=3))
+        assert (v["seen"], v["seen_before"]) == ("3", "2")
+        v = template.variables(replace(SIGHTING, seen=1))
+        assert (v["seen"], v["seen_before"]) == ("1", "0")
+        v = template.variables(SIGHTING)
+        assert (v["seen"], v["seen_before"]) == ("?", "?")
+
+
 class TestValidateTemplate:
     def test_accepts_known_variables(self):
         template.validate_template(V1_TEMPLATE)
@@ -223,6 +233,16 @@ class TestRules:
         assert self.match(altitude_min_m=304.8, altitude_max_m=762.0)  # 1,000 to 2,500 ft
         assert not self.match(altitude_max_m=304.8)
         assert not self.match(altitude_min_m=762.0)
+
+    def test_seen_count(self):
+        fifth = replace(SIGHTING, seen=5)
+        assert Rule(seen_min=5, seen_max=9).matches(fifth, self.LOCAL)
+        assert Rule(seen_max=1).matches(replace(SIGHTING, seen=1), self.LOCAL)
+        assert not Rule(seen_max=1).matches(fifth, self.LOCAL)
+        assert not Rule(seen_min=10).matches(fifth, self.LOCAL)
+        assert Rule(seen_min=10).matches(replace(SIGHTING, seen=10), self.LOCAL)
+        # Nobody counted, or an anonymous aircraft: a count condition fails.
+        assert not Rule(seen_max=1).matches(SIGHTING, self.LOCAL)
 
     def test_heading_band_and_wrap(self):
         assert self.match(heading_min_deg=157.5, heading_max_deg=247.5)  # S through SW

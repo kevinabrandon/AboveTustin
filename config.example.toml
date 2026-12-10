@@ -195,7 +195,9 @@ hashtags = ["#ADSB", "#readsb"]
 # come from), origin and destination (lists of airport codes, ICAO or IATA), type (ICAO type designators), category (A7 or helicopter,
 # light, large, heavy, glider, ...), desc_contains and operator_contains
 # (case-insensitive substrings of the long type name, or of the airline or
-# owner), year_min and year_max. A rule with skip = true instead posts nothing
+# owner), year_min and year_max, seen_min and seen_max (how many posted
+# sightings of this aircraft there are, this one included, counted by address
+# from the log; an anonymous aircraft never matches). A rule with skip = true instead posts nothing
 # for a matching sighting; it is still logged. These are v1's hashtags.
 [[post.rules]]
 tag = "#AfterHours"
@@ -300,6 +302,21 @@ template = "#${flight} ${type} (${operator}) : ${dist_mi} mi away @ ${alt_ft} ft
 # Foreign-registered airframes have no year in the database.
 year_known = false
 template = "#${flight} ${route}, ${desc} (${operator}) : ${dist_mi} mi away @ ${alt_ft} ft and ${el}° frm hrzn, heading ${heading} @ ${speed_mph}mi/h ${time}."
+
+# How often this aircraft has been posted, counted by address from the bot's
+# own log: ${seen} includes this time, ${seen_before} does not.
+[[post.rules]]
+tag = "#FirstSighting"
+seen_max = 1
+
+[[post.rules]]
+tag = "#Regular"
+seen_min = 5
+seen_max = 9
+
+[[post.rules]]
+tag = "#FrequentFlyer"
+seen_min = 10
 
 # Webhooks: send each posted sighting to anything that takes an HTTP request,
 # such as a display or a home-automation hub. The url is a template: ${text} is

@@ -16,6 +16,7 @@ from abovetustin.post.bluesky import MAX_LENGTH, BlueskyPoster, footer_length
 from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
 from abovetustin.post.links import tracking_links
+from abovetustin.post.seen import SeenCounter
 from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
 from abovetustin.post.webhook import WebhookPoster, render_url
@@ -152,7 +153,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "check":
         return _check(cfg, args.verbose)
 
-    sinks: list[Sink] = [JsonlLog(cfg.log_path).post, ImageDirectory(cfg.image_dir).post]
+    seen = SeenCounter.load(cfg.log_path, cfg.post)
+    log.info("%d posted sightings of %d aircraft in the log so far", seen.total, seen.aircraft)
+    sinks: list[Sink] = [seen.post, JsonlLog(cfg.log_path).post, ImageDirectory(cfg.image_dir).post]
     if args.dry_run:
         mode = "dry run, posting nowhere"
     elif cfg.bluesky is None:
@@ -190,6 +193,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     enrich = _enrich(
         _route_chain(cfg),
         None if cfg.airlines is None else AirlineDirectory.load(cfg.airlines),
+        seen,
     )
 
     def skip(sighting: Sighting) -> str | None:
@@ -339,9 +343,14 @@ def _route_chain(cfg: config_module.Config) -> RouteChain | None:
     return RouteChain(sources, plausibility)
 
 
-def _enrich(routes: RouteChain | None, airlines: AirlineDirectory | None) -> Enrich:
+def _enrich(
+    routes: RouteChain | None,
+    airlines: AirlineDirectory | None,
+    seen: SeenCounter | None = None,
+) -> Enrich:
     """Attach what the callsign tells us: its route, from the first source in
-    the chain with a believable answer, and the airline flying it."""
+    the chain with a believable answer, and the airline flying it; and what
+    the log tells us, how many times this aircraft has been posted."""
 
     def enrich(sighting: Sighting) -> Sighting:
         closest = sighting.closest
@@ -349,7 +358,8 @@ def _enrich(routes: RouteChain | None, airlines: AirlineDirectory | None) -> Enr
             return sighting
         route = None if routes is None else routes.route_for(closest)
         operator = None if airlines is None else airlines.name(closest.flight)
-        return replace(sighting, route=route, operator=operator)
+        count = None if seen is None else seen.seen(closest.hex)
+        return replace(sighting, route=route, operator=operator, seen=count)
 
     return enrich
 

@@ -65,6 +65,8 @@ VARIABLES = {
     "dest_icao": "the destination's ICAO code, if known",
     "dest_city": "the city the destination airport serves, if known",
     "route_source": "which source knew the route: adsb.im, standing-data or flightaware",
+    "seen": "posted sightings of this aircraft, this one included; ? if anonymous",
+    "seen_before": "earlier posted sightings of this aircraft, 0 the first time; ? if anonymous",
 }
 
 UNKNOWN = "?"
@@ -169,6 +171,10 @@ class Rule:
     #: Airport codes, ICAO or IATA; the flight's origin (destination) must be one of them.
     origin: frozenset[str] = frozenset()
     destination: frozenset[str] = frozenset()
+    #: How many posted sightings of this aircraft there are, this one
+    #: included (``Sighting.seen``); an anonymous aircraft never matches.
+    seen_min: int | None = None
+    seen_max: int | None = None
 
     def matches(self, sighting: Sighting, local_time: datetime) -> bool:
         a = sighting.closest
@@ -206,6 +212,7 @@ class Rule:
             or (sighting.route is not None and sighting.route.source in self.route_sources),
             _airport_in(None if leg is None else leg.origin, self.origin),
             _airport_in(None if leg is None else leg.destination, self.destination),
+            _within(sighting.seen, self.seen_min, self.seen_max),
         )
         return all(checks)
 
@@ -285,6 +292,8 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "dest_icao": UNKNOWN if dest is None else dest.icao,
         "dest_city": UNKNOWN if dest is None or not dest.location else dest.location,
         "route_source": route.source if route is not None and route.source else UNKNOWN,
+        "seen": UNKNOWN if sighting.seen is None else str(sighting.seen),
+        "seen_before": UNKNOWN if sighting.seen is None else str(sighting.seen - 1),
     }
 
 

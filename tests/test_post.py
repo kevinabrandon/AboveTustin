@@ -110,8 +110,9 @@ class TestJsonl:
     def test_record_is_json_ready_and_si(self):
         rec = jsonl.record(SIGHTING)
         json.dumps(rec)
-        assert rec["schema"] == 2
+        assert rec["schema"] == 3
         assert rec["route"] is None
+        assert rec["posted"] is None and rec["seen"] is None
         assert rec["samples"] == 22
         assert rec["first_seen_at"] == "2026-01-01T20:02:19+00:00"
         assert rec["closest"]["hex"] == "a1b2c3"
@@ -131,6 +132,23 @@ class TestJsonl:
             None,
         ]
         assert "\n" not in lines[0]
+
+    def test_posted_says_whether_a_rule_skipped_it(self, tmp_path):
+        path = tmp_path / "s.jsonl"
+        log = jsonl.JsonlLog(path)
+        log.post(Post(SIGHTING, IMAGE))
+        log.post(Post(SIGHTING, skipped_by="post.rules[3]"))
+        assert [json.loads(line)["posted"] for line in path.read_text().splitlines()] == [
+            True,
+            False,
+        ]
+
+    def test_seen_round_trips_and_defaults(self):
+        third = replace(SIGHTING, seen=3)
+        rec = json.loads(json.dumps(jsonl.record(third)))
+        assert rec["seen"] == 3 and jsonl.from_record(rec) == third
+        del rec["seen"]
+        assert jsonl.from_record(rec).seen is None
 
 
 class TestImages:
@@ -185,7 +203,7 @@ class TestImages:
         rec["schema"] = 1
         for later in ("db_flags", "description", "owner", "year", "category"):
             del rec["closest"][later]
-        del rec["operator"]
+        del rec["operator"], rec["posted"], rec["seen"]
         assert jsonl.from_record(rec) == SIGHTING
 
     def test_read_yields_sightings_with_image_names(self, tmp_path):
