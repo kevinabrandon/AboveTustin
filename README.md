@@ -90,6 +90,11 @@ of your own.
       globe with the day's trace shows the whole track for free; FlightAware and
       Flightradar24 links work too
 - [ ] X posts
+- [ ] The planespotters.net photo as its own image in the post, beside the map
+      instead of drawn on it. A post would then carry the map, the photo or both,
+      both whenever a photo is available, in the order the config says. Other
+      photo sources could follow, so a post might carry several photos of the
+      aircraft with the map
 - [ ] A Docker image, for running next to an ultrafeeder-style compose stack:
       Playwright's Python image plus this package, the config mounted in, the log
       and images on a volume
