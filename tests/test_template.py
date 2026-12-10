@@ -197,6 +197,18 @@ class TestVariables:
         assert template.variables(SIGHTING, PACIFIC)["time"] == "20:02:31"
 
 
+class TestCommaVariables:
+    def test_thousands_separated_altitude(self):
+        high = replace(SIGHTING, closest=replace(CLOSEST, altitude_m=11354.0))  # 37,251 ft
+        v = template.variables(high)
+        assert (v["alt_ft"], v["alt_ft_comma"]) == ("37251", "37,251")
+        assert (v["alt_m"], v["alt_m_comma"]) == ("11354", "11,354")
+        v = template.variables(SIGHTING)  # 1,600 ft, 488 m
+        assert (v["alt_ft_comma"], v["alt_m_comma"]) == ("1,600", "488")
+        unknown = replace(SIGHTING, closest=replace(CLOSEST, altitude_m=None))
+        assert template.variables(unknown)["alt_ft_comma"] == "?"
+
+
 class TestSeenVariables:
     def test_counts_and_unknown(self):
         v = template.variables(replace(SIGHTING, seen=3))
