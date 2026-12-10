@@ -449,11 +449,14 @@ class TestCli:
     def test_config_path_comes_from_the_environment(self, tmp_path, capsys, monkeypatch):
         cfg = tmp_path / "docker.toml"
         cfg.write_text(self.MINIMAL)
+        monkeypatch.setattr(
+            main.readsb, "fetch", lambda url, receiver, timeout_s: snapshots(None)[0]
+        )
         monkeypatch.setenv("ABOVETUSTIN_CONFIG", str(cfg))
-        assert main.main(["compose"]) == 0
+        assert main.main(["check"]) == 0
         monkeypatch.setenv("ABOVETUSTIN_CONFIG", str(tmp_path / "none.toml"))
         with pytest.raises(SystemExit):
-            main.main(["compose"])
+            main.main(["check"])
         assert "none.toml" in capsys.readouterr().err
         monkeypatch.delenv("ABOVETUSTIN_CONFIG")
         assert main.default_config_path() == main.config_module.DEFAULT_PATH
