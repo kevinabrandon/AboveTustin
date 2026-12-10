@@ -4,11 +4,12 @@ Boundary module: this is where metres become the miles and feet the posts
 have always used.
 
 The base template uses ``${name}`` placeholders from :data:`VARIABLES`, the
-same set v1 offered. Rules add hashtags and can swap in a different
-template, each gated by conditions on the sighting; see :class:`Rule`.
-Rules are evaluated in order, all conditions of a rule must hold, the
-first matching rule with a template wins, and tags are appended while the
-post stays within the poster's length limit. A rule marked ``skip`` posts
+same set v1 offered. Rules add hashtags, append a sentence, and can swap
+in a different template, each gated by conditions on the sighting; see
+:class:`Rule`. Rules are evaluated in order, all conditions of a rule must
+hold, the first matching rule with a template wins, every matching rule's
+``append`` text follows the body in rule order, and tags are appended
+while the post stays within the poster's length limit. A rule marked ``skip`` posts
 nothing for a matching sighting; see :func:`skipped_by`.
 """
 
@@ -69,6 +70,7 @@ VARIABLES = {
     "route_source": "which source knew the route: adsb.im, standing-data or flightaware",
     "seen": "posted sightings of this aircraft, this one included; ? if anonymous",
     "seen_before": "earlier posted sightings of this aircraft, 0 the first time; ? if anonymous",
+    "seen_ordinal": "the count as an ordinal: 1st, 2nd, 3rd, 11th, 22nd; ? if anonymous",
 }
 
 UNKNOWN = "?"
@@ -129,6 +131,9 @@ class Rule:
 
     tag: str | None = None
     template: str | None = None
+    #: Text, with placeholders, added after the body (before the tags) when
+    #: the rule holds: ``"${seen_ordinal} sighting."``.
+    append: str | None = None
     skip: bool = False
     altitude_min_m: float | None = None
     altitude_max_m: float | None = None
@@ -298,7 +303,15 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
         "route_source": route.source if route is not None and route.source else UNKNOWN,
         "seen": UNKNOWN if sighting.seen is None else str(sighting.seen),
         "seen_before": UNKNOWN if sighting.seen is None else str(sighting.seen - 1),
+        "seen_ordinal": UNKNOWN if sighting.seen is None else ordinal(sighting.seen),
     }
+
+
+def ordinal(n: int) -> str:
+    """``1st``, ``2nd``, ``3rd``, ``4th``, ``11th``, ``12th``, ``13th``, ``21st``, ``101st``."""
+    if 10 <= n % 100 <= 13:
+        return f"{n}th"
+    return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th') }"
 
 
 def skipped_by(sighting: Sighting, config: PostConfig) -> str | None:
@@ -341,7 +354,11 @@ def compose(sighting: Sighting, config: PostConfig, max_length: int) -> str:
     rule tags and the standing hashtags appended while they fit."""
     matched = matched_rules(sighting, config)
     template = next((r.template for r in matched if r.template), config.template)
-    text = Template(template).substitute(variables(sighting, config.tz))
+    values = variables(sighting, config.tz)
+    text = Template(template).substitute(values)
+    for rule in matched:
+        if rule.append:
+            text += " " + Template(rule.append).substitute(values)
     for tag in [r.tag for r in matched if r.tag] + list(config.hashtags):
         if tag in text.split():
             continue

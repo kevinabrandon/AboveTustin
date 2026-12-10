@@ -67,7 +67,12 @@ def test_example_file_parses():
         "#FirstSighting",
         "#Regular",
         "#FrequentFlyer",
+        None,
     ]
+    assert (
+        cfg.post.rules[22].append == "${seen_ordinal} sighting."
+        and cfg.post.rules[22].seen_min == 2
+    )
     assert (cfg.post.rules[19].seen_min, cfg.post.rules[19].seen_max) == (None, 1)
     assert (cfg.post.rules[20].seen_min, cfg.post.rules[20].seen_max) == (5, 9)
     assert (cfg.post.rules[21].seen_min, cfg.post.rules[21].seen_max) == (10, None)
@@ -135,7 +140,8 @@ class TestPostSection:
 
     def test_rule_needs_tag_or_template(self):
         with pytest.raises(
-            config.ConfigError, match=r"\[post.rules\[0\]\] needs a tag, a template or skip"
+            config.ConfigError,
+            match=r"\[post.rules\[0\]\] needs a tag, a template, an append or skip",
         ):
             config.parse(MINIMAL + '[[post.rules]]\naltitude_max = "1000 ft"\n')
 
@@ -394,6 +400,23 @@ class TestRoutesSection:
         assert cfg.post.rules[0].route_known is None
         with pytest.raises(config.ConfigError, match="route_known must be true or false"):
             config.parse(MINIMAL + '[[post.rules]]\ntag = "#x"\nroute_known = "yes"\n')
+
+
+def test_rule_append_is_a_template():
+    cfg = config.parse(
+        MINIMAL + '[[post.rules]]\nseen_min = 2\nappend = "${seen_ordinal} sighting."\n'
+    )
+    assert cfg.post.rules[0].append == "${seen_ordinal} sighting." and cfg.post.rules[0].tag is None
+    with pytest.raises(config.ConfigError, match="unknown template variable"):
+        config.parse(MINIMAL + '[[post.rules]]\nappend = "${nope}"\n')
+    with pytest.raises(config.ConfigError, match="takes no tag, template or append"):
+        config.parse(MINIMAL + '[[post.rules]]\nskip = true\nappend = "x"\n')
+    with pytest.raises(config.ConfigError, match="takes no tag, append or skip"):
+        config.parse(
+            MINIMAL
+            + '[[post.webhooks]]\nurl = "http://x/?t=${text}"\n'
+            + '[[post.webhooks.rules]]\nroute_known = true\ntemplate = "t"\nappend = "a"\n'
+        )
 
 
 def test_rule_seen_counts_are_integers():

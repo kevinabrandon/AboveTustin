@@ -96,7 +96,7 @@ _RULE_LISTS = {
 _RULE_YEARS = ("year_min", "year_max")
 _RULE_COUNTS = ("seen_min", "seen_max")
 _RULE_KEYS = (
-    {"tag", "template", "skip", "hours", "weekdays"}
+    {"tag", "template", "append", "skip", "hours", "weekdays"}
     | set(_RULE_AIRPORTS)
     | set(_RULE_LISTS)
     | set(_RULE_YEARS)
@@ -348,17 +348,19 @@ def _rule(post: _Section, index: int, raw: Any, name: str | None = None) -> Rule
     if unknown:
         raise ConfigError(f"[{section.name}] unknown key(s): {', '.join(unknown)}")
     fields: dict[str, Any] = {"skip": section.boolean("skip", False)}
-    says_what = {"tag", "template"} & set(section.table)
+    says_what = {"tag", "template", "append"} & set(section.table)
     if fields["skip"] and says_what:
         raise ConfigError(
-            f"[{section.name}] a skip rule posts nothing, so takes no tag or template"
+            f"[{section.name}] a skip rule posts nothing, so takes no tag, template or append"
         )
     if not fields["skip"] and not says_what:
-        raise ConfigError(f"[{section.name}] needs a tag, a template or skip = true")
+        raise ConfigError(f"[{section.name}] needs a tag, a template, an append or skip = true")
     if "tag" in section.table:
         fields["tag"] = section.string("tag")
     if "template" in section.table:
         fields["template"] = section.template("template")
+    if "append" in section.table:
+        fields["append"] = section.template("append")
     for key, (like, field) in _RULE_QUANTITIES.items():
         if key in section.table:
             fields[field] = section.quantity(key, like)
@@ -452,10 +454,15 @@ def _webhook(post: _Section, index: int, raw: Any, rules: tuple[Rule, ...]) -> W
         for i, raw_rule in enumerate(section.tables("rules")):
             rule_name = f"{section.name}.rules[{i}]"
             rule = _rule(post, i, raw_rule, name=rule_name)
-            if rule.skip or rule.tag is not None or rule.template is None:
+            if (
+                rule.skip
+                or rule.tag is not None
+                or rule.append is not None
+                or rule.template is None
+            ):
                 raise ConfigError(
                     f"[{rule_name}] a webhook rule chooses the text, so it needs a template and "
-                    "takes no tag or skip"
+                    "takes no tag, append or skip"
                 )
             webhook_rules.append(rule)
         fields["rules"] = tuple(webhook_rules)
