@@ -210,6 +210,27 @@ class TestCommaVariables:
 
 
 class TestSeenVariables:
+    def test_ordinals(self):
+        assert [
+            template.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111, 112)
+        ] == [
+            "1st",
+            "2nd",
+            "3rd",
+            "4th",
+            "11th",
+            "12th",
+            "13th",
+            "21st",
+            "22nd",
+            "23rd",
+            "101st",
+            "111th",
+            "112th",
+        ]
+        assert template.variables(replace(SIGHTING, seen=7))["seen_ordinal"] == "7th"
+        assert template.variables(SIGHTING)["seen_ordinal"] == "?"
+
     def test_counts_and_unknown(self):
         v = template.variables(replace(SIGHTING, seen=3))
         assert (v["seen"], v["seen_before"]) == ("3", "2")
@@ -374,6 +395,33 @@ class TestRules:
 
     def test_all_conditions_must_hold(self):
         assert not self.match(altitude_max_m=762.0, heading_min_deg=0.0, heading_max_deg=90.0)
+
+
+class TestAppend:
+    def test_matching_rules_append_in_order_before_the_tags(self):
+        config = PostConfig(
+            "${flight} here.",
+            hashtags=("#ADSB",),
+            rules=(
+                Rule(tag="#Regular", seen_min=5, seen_max=9),
+                Rule(append="${seen_ordinal} sighting.", seen_min=2),
+                Rule(append="Hello again, ${flight}.", seen_min=5),
+            ),
+        )
+        seventh = replace(SIGHTING, seen=7)
+        assert template.compose(seventh, config, 300) == (
+            "SKW4530 here. 7th sighting. Hello again, SKW4530. #Regular #ADSB"
+        )
+        first = replace(SIGHTING, seen=1)
+        assert template.compose(first, config, 300) == "SKW4530 here. #ADSB"
+        assert template.compose(SIGHTING, config, 300) == "SKW4530 here. #ADSB"  # nobody counted
+
+    def test_appended_text_counts_against_the_limit_before_tags(self):
+        config = PostConfig(
+            "${flight}", hashtags=("#ADSB",), rules=(Rule(append="x" * 10, seen_min=1),)
+        )
+        text = template.compose(replace(SIGHTING, seen=1), config, 18)
+        assert text == "SKW4530 " + "x" * 10 and "#ADSB" not in text
 
 
 class TestCompose:

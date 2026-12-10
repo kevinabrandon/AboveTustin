@@ -183,7 +183,8 @@ hashtags = ["#ADSB", "#readsb"]
 # Clock for ${time}, ${date} and the hours/weekdays rules. Default: system local.
 # timezone = "America/Los_Angeles"
 
-# Rules add a hashtag, swap in a different template, or both, when every
+# Rules add a hashtag, swap in a different template, append a sentence to the
+# body (append, with the same placeholders), or any of these, when every
 # listed condition holds. Ranges are inclusive. Conditions: altitude_min/max,
 # distance_min/max, speed_min/max, vertical_rate_min/max (strings with units),
 # elevation_min_deg/max_deg, heading_min_deg/max_deg (may wrap through north),
@@ -317,6 +318,11 @@ seen_max = 9
 [[post.rules]]
 tag = "#FrequentFlyer"
 seen_min = 10
+
+[[post.rules]]
+# Say which visit this is, from the second on: "... 12:39:31. 7th sighting."
+seen_min = 2
+append = "${seen_ordinal} sighting."
 
 # Webhooks: send each posted sighting to anything that takes an HTTP request,
 # such as a display or a home-automation hub. The url is a template: ${text} is
