@@ -55,6 +55,10 @@ A post looks like this:
 #SKW4530 LAX-SNA : 0.2 mi away @ 1600 ft and 59.7° frm hrzn, heading SW @ 132.3mi/h 20:02:31. #ProbablyLanding
 ```
 
+Under the text, a line of links can take the reader to the flight on adsb.fi
+(tar1090's globe with the day's trace, free), adsb.lol, airplanes.live,
+FlightAware or Flightradar24, whichever the config lists.
+
 The text comes from a template, and rules in the config add hashtags, swap in a
 different template or skip the post altogether, by altitude, distance, speed,
 heading, time of day, aircraft type, operator, age, military flag or whether the
@@ -85,10 +89,6 @@ of your own.
 
 ## What's next
 
-- [ ] Links to the flight on tracking sites, as Bluesky link facets
-      ([#6](https://github.com/kevinabrandon/AboveTustin/issues/6)): adsb.fi's
-      globe with the day's trace shows the whole track for free; FlightAware and
-      Flightradar24 links work too
 - [ ] X posts
 - [ ] The planespotters.net photo as its own image in the post, beside the map
       instead of drawn on it. A post would then carry the map, the photo or both,
