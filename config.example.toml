@@ -285,6 +285,12 @@ tag = "#AirAmbulance"
 operator_contains = ["air medical", "air ambulance", "mercy air", "reach air", "lifeflight"]
 
 [[post.rules]]
+# Lighter-than-air, gliders, ultralights and the rest of the rare categories.
+# The category is self-reported, so a balloon that calls itself light is missed.
+tag = "#Oddball"
+category = ["balloon", "glider", "ultralight", "parachutist", "drone", "spacecraft"]
+
+[[post.rules]]
 tag = "#Vintage"
 year_max = 1979
 
