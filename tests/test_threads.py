@@ -51,11 +51,13 @@ API = threads.API
 
 class FakeThreads:
     """Meta's side: records every request and answers like the Graph API.
-    Containers are ready after ``pending`` status checks."""
+    Containers are ready after ``pending`` status checks, and, as on the real
+    thing, a carousel is refused while any of its items is unfinished."""
 
     def __init__(self, pending=0, token="tok-config"):
         self.calls = []
         self.pending = pending
+        self.finished = set()
         self.token = token
         self.containers = 0
         self.refreshes = 0
@@ -74,6 +76,9 @@ class FakeThreads:
         if url == f"{API}/me":
             return {"id": "17841400000", "username": "above.example"}
         if url == f"{API}/17841400000/threads":
+            if form.get("media_type") == "CAROUSEL":
+                if not set(form["children"].split(",")) <= self.finished:
+                    raise ThreadsError("HTTP 400: Invalid parameter (code 100, subcode 4279004)")
             self.containers += 1
             return {"id": f"c{self.containers}"}
         if url == f"{API}/17841400000/threads_publish":
@@ -87,7 +92,10 @@ class FakeThreads:
             }
         if url.startswith(f"{API}/c"):
             self.pending -= 1
-            return {"status": "IN_PROGRESS" if self.pending >= 0 else "FINISHED"}
+            if self.pending >= 0:
+                return {"status": "IN_PROGRESS"}
+            self.finished.add(url.rsplit("/", 1)[-1])
+            return {"status": "FINISHED"}
         raise AssertionError(f"unexpected {method} {url}")
 
     def posts(self):
@@ -183,6 +191,25 @@ def test_two_images_become_a_carousel(tmp_path):
             "topic_tag": "ProbablyLanding",
         },
     ]
+
+
+def test_carousel_waits_for_its_items_before_it_is_created(tmp_path):
+    # Threads refuses a carousel whose items it has not finished fetching, which
+    # is what every two-image post ran into on 2026-12-10.
+    poster, fake, _, slept = make_poster(tmp_path, fake=FakeThreads(pending=2))
+    assert poster.post(Post(SIGHTING), [MAP, PICTURE]) == "post-c3"
+    assert [(m, u.removeprefix(f"{API}/")) for m, u, f in fake.calls[1:]] == [
+        ("POST", "17841400000/threads"),
+        ("POST", "17841400000/threads"),
+        ("GET", "c1"),
+        ("GET", "c1"),
+        ("GET", "c1"),
+        ("GET", "c2"),
+        ("POST", "17841400000/threads"),
+        ("GET", "c3"),
+        ("POST", "17841400000/threads_publish"),
+    ]
+    assert slept == [threads.READY_POLL_S, threads.READY_POLL_S]
 
 
 def test_no_images_is_a_text_post(tmp_path):
