@@ -103,12 +103,6 @@ Besides Bluesky, Threads and X, a sighting can be sent to any HTTP endpoint thro
 **webhooks**, each with its own template and rules, for a display or a database
 of your own.
 
-## What's next
-
-- [ ] X posts
-- [ ] Other photo sources beside planespotters.net, so a post might carry
-      several photos of the aircraft with the map
-
 ## History
 
 v1 (2016 to 2020) was a handful of Python 3.4 scripts on a Raspberry Pi 2:
