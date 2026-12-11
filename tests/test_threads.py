@@ -62,6 +62,7 @@ class FakeThreads:
         self.containers = 0
         self.refreshes = 0
         self.fail_refresh = False
+        self.block_tags = False
 
     def __call__(self, method, url, form, timeout_s):
         self.calls.append((method, url, dict(form)))
@@ -76,6 +77,10 @@ class FakeThreads:
         if url == f"{API}/me":
             return {"id": "17841400000", "username": "above.example"}
         if url == f"{API}/17841400000/threads":
+            if self.block_tags and "topic_tag" in form:
+                raise ThreadsError(
+                    "HTTP 400: An unknown error occurred (code 1, subcode 2207051)", 2207051
+                )
             if form.get("media_type") == "CAROUSEL":
                 if not set(form["children"].split(",")) <= self.finished:
                     raise ThreadsError("HTTP 400: Invalid parameter (code 100, subcode 4279004)")
@@ -240,6 +245,53 @@ def test_only_tagged_leaves_out_posts_without_the_tag(tmp_path):
     assert fake.calls == []
     poster, fake, _, _ = make_poster(tmp_path, only_tagged=frozenset({"#ProbablyLanding"}))
     assert poster.post(Post(SIGHTING), [MAP]) == "post-c1"
+
+
+def test_a_blocked_topic_tag_is_dropped_and_left_off_for_a_while(tmp_path, caplog):
+    # Threads blocked the account from topic tagging on 2026-12-11 (subcode
+    # 2207051); the post must still go out, and the tag rests before another try.
+    fake = FakeThreads()
+    fake.block_tags = True
+    poster, fake, clock, _ = make_poster(tmp_path, fake=fake, topic_tag="planespotting")
+    with caplog.at_level(logging.WARNING, logger="abovetustin.post.threads"):
+        assert poster.post(Post(SIGHTING), [MAP]) == "post-c1"
+    assert [p.get("topic_tag") for p in fake.posts()] == ["planespotting", None]
+    assert [r.getMessage() for r in caplog.records] == [
+        "Threads blocked the topic tag planespotting, posting without one for 6 hours: "
+        "HTTP 400: An unknown error occurred (code 1, subcode 2207051)"
+    ]
+    # The next post does not even try the tag ...
+    assert poster.post(Post(SIGHTING), []) == "post-c2"
+    assert "topic_tag" not in fake.posts()[-1]
+    # ... until the rest is over, when it goes back on.
+    fake.block_tags = False
+    clock["now"] = T0 + threads.TAG_RETRY
+    assert poster.post(Post(SIGHTING), []) == "post-c3"
+    assert fake.posts()[-1]["topic_tag"] == "planespotting"
+
+
+def test_a_blocked_carousel_tag_reuses_the_items(tmp_path):
+    fake = FakeThreads()
+    fake.block_tags = True
+    poster, fake, _, _ = make_poster(tmp_path, fake=fake, topic_tag="planespotting")
+    assert poster.post(Post(SIGHTING), [MAP, PICTURE]) == "post-c3"
+    carousels = [p for p in fake.posts() if p["media_type"] == "CAROUSEL"]
+    assert [c.get("topic_tag") for c in carousels] == ["planespotting", None]
+    assert {c["children"] for c in carousels} == {"c1,c2"}
+
+
+def test_other_errors_with_a_tag_still_fail(tmp_path):
+    fake = FakeThreads(pending=1000)
+    poster, _, _, _ = make_poster(tmp_path, fake=fake, topic_tag="planespotting")
+    with pytest.raises(ThreadsError, match="did not finish building"):
+        poster.post(Post(SIGHTING), [MAP])
+
+
+def test_error_subcode_is_read_from_the_reply():
+    body = '{"error":{"message":"An unknown error occurred","code":1,"error_subcode":2207051}}'
+    assert threads.error_subcode(body) == 2207051
+    assert threads.error_subcode('{"error":{"message":"x","code":100}}') is None
+    assert threads.error_subcode("not json") is None
 
 
 def test_topic_tag_can_be_turned_off_and_is_absent_without_a_tag(tmp_path):
