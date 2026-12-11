@@ -28,7 +28,10 @@ wait_updates = 4
 max_position_age = "30 s"
 
 [log]
-# Every sighting is appended here as one JSON line, whether or not it is posted.
+# Every sighting is appended here as one JSON line, whether or not it is posted,
+# under an id of its own (time of closest approach and address) and with a
+# manifest of where it went: the URL of each post it became and the name of each
+# webhook that was called.
 path = "~/.local/share/abovetustin/sightings.jsonl"
 
 [render]
@@ -370,6 +373,14 @@ append = "${seen_ordinal} sighting."
 # template = "..."
 # hashtags = ["#ADSB"]
 # only_tagged = ["#Helicopter", "#Military"]
+# Besides the post, write a small public record of each posted sighting into
+# the account's repository: its id and the URL of each post it became, on
+# Bluesky, Threads and X. Anyone can list those records without a key, through
+# com.atproto.repo.listRecords, so a web page that shows the Bluesky posts can
+# link each one to its twins. The collection is a reverse-domain name; the
+# default is this project's.
+# manifest = true
+# manifest_collection = "io.github.kevinabrandon.abovetustin.sighting"
 # [[bluesky.rules]]
 
 # [threads]

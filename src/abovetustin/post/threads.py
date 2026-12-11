@@ -232,6 +232,10 @@ class ThreadsPoster:
         log.info("posted to Threads: %s", text.replace("\n", " / "))
         return str(published["id"])
 
+    def permalink(self, post_id: str) -> str:
+        """Where the post with this id is read, which only Threads can say."""
+        return str(self._get(post_id, fields="permalink")["permalink"])
+
     def topic_tag_for(self, post: Post, text: str) -> str | None:
         """The topic tag the config asks for: its fixed one, the first rule
         tag in the text, or none."""

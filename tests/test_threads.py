@@ -78,6 +78,13 @@ class FakeThreads:
             return {"id": f"c{self.containers}"}
         if url == f"{API}/17841400000/threads_publish":
             return {"id": "post-" + form["creation_id"]}
+        if url.startswith(f"{API}/post-"):
+            assert method == "GET" and form["fields"] == "permalink"
+            post_id = url.rsplit("/", 1)[-1]
+            return {
+                "id": post_id,
+                "permalink": f"https://www.threads.net/@above.example/post/{post_id}",
+            }
         if url.startswith(f"{API}/c"):
             self.pending -= 1
             return {"status": "IN_PROGRESS" if self.pending >= 0 else "FINISHED"}
@@ -348,6 +355,14 @@ class TestTokenRefresh:
         fake.fail_refresh = False
         poster.post(Post(SIGHTING))
         assert poster.token == "tok-refreshed-1"
+
+
+def test_permalink_is_fetched_from_the_post(tmp_path):
+    poster, fake, _, _ = make_poster(tmp_path)
+    poster.login()
+    assert poster.permalink("post-c1") == "https://www.threads.net/@above.example/post/post-c1"
+    method, url, form = fake.calls[-1]
+    assert (method, url, form["fields"]) == ("GET", f"{API}/post-c1", "permalink")
 
 
 def test_describe_error():

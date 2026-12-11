@@ -339,6 +339,7 @@ class TestSocialSink:
         def __init__(self, fail=False):
             self.fail = fail
             self.posts = []
+            self.manifests = []
 
         def post(self, post):
             from abovetustin.post import HostedImage
@@ -349,27 +350,82 @@ class TestSocialSink:
             self.posts.append(post)
             if post.skipped_by is not None:
                 return None
-            return Published("at://x", (HostedImage("https://cdn/x@jpeg", "alt"),))
+            return Published(
+                "at://did:plc:fake/app.bsky.feed.post/3k",
+                (HostedImage("https://cdn/x@jpeg", "alt"),),
+            )
+
+        def post_url(self, uri):
+            return f"https://bsky.app/profile/above.example/post/{uri.rsplit('/', 1)[-1]}"
+
+        def publish_manifest(self, post, posts):
+            self.manifests.append((post, dict(posts)))
 
     class Threads:
-        def __init__(self, images="bluesky"):
+        def __init__(self, images="bluesky", permalink=True):
             from abovetustin.post.threads import ThreadsConfig
 
             self.config = ThreadsConfig("T", Path("/nonexistent"), images=images)
             self.posts = []
+            self.has_permalink = permalink
 
         def post(self, post, images=()):
             self.posts.append((post, tuple(images)))
+            return None if post.skipped_by is not None else "17900"
+
+        def permalink(self, post_id):
+            if not self.has_permalink:
+                raise RuntimeError("HTTP 500")
+            return f"https://www.threads.net/@above.example/post/{post_id}"
 
     class X:
-        def __init__(self, fail=False):
+        def __init__(self, fail=False, wanted=True):
             self.fail = fail
+            self.wanted = wanted
             self.posts = []
 
         def post(self, post):
             if self.fail:
                 raise RuntimeError("HTTP 402")
             self.posts.append(post)
+            return "1890" if self.wanted and post.skipped_by is None else None
+
+        def post_url(self, post_id):
+            return f"https://x.com/above_example/status/{post_id}"
+
+    def test_manifest_has_every_posts_url_and_is_recorded_on_bluesky(self):
+        bluesky, threads, x = self.Bluesky(), self.Threads(), self.X()
+        post = Post(make_sighting(), IMAGE)
+        posts = main._social(bluesky, threads, x)(post)
+        assert posts == {
+            "bluesky": "https://bsky.app/profile/above.example/post/3k",
+            "threads": "https://www.threads.net/@above.example/post/17900",
+            "x": "https://x.com/above_example/status/1890",
+        }
+        assert bluesky.manifests == [(post, posts)]
+
+    def test_manifest_leaves_out_an_account_that_did_not_want_the_post(self):
+        bluesky, threads, x = self.Bluesky(), self.Threads(), self.X(wanted=False)
+        posts = main._social(bluesky, threads, x)(Post(make_sighting(), IMAGE))
+        assert set(posts) == {"bluesky", "threads"}
+        skipped = Post(make_sighting(), skipped_by="post.rules[0]")
+        assert main._social(bluesky, threads, x)(skipped) == {}
+        assert len(bluesky.manifests) == 1
+
+    def test_manifest_marks_a_failure_and_a_post_whose_url_is_unknown(self, caplog):
+        bluesky, threads = self.Bluesky(fail=True), self.Threads(permalink=False)
+        with caplog.at_level(logging.WARNING):
+            posts = main._social(bluesky, threads, self.X(fail=True))(Post(make_sighting(), IMAGE))
+        assert posts == {"bluesky": False, "threads": True, "x": False}
+        assert "Threads post 17900 is up, but its URL could not be fetched" in caplog.text
+
+    def test_a_failing_record_does_not_lose_the_manifest(self, caplog):
+        bluesky = self.Bluesky()
+        bluesky.publish_manifest = lambda post, posts: 1 / 0
+        with caplog.at_level(logging.ERROR):
+            posts = main._social(bluesky, None, None)(Post(make_sighting(), IMAGE))
+        assert posts == {"bluesky": "https://bsky.app/profile/above.example/post/3k"}
+        assert "recording the sighting on Bluesky failed" in caplog.text
 
     def test_x_posts_on_its_own_after_the_others(self, caplog):
         bluesky, threads, x = self.Bluesky(fail=True), self.Threads(), self.X()
@@ -427,6 +483,68 @@ def make_sighting():
 
     a = aircraft(500.0, 0)
     return Sighting(a, T0, T0 + timedelta(seconds=5), 3)
+
+
+def test_record_runs_last_with_what_the_sinks_returned(caplog):
+    source = FakeSource(snapshots(5000.0, 800.0, 300.0, 5000.0, None))
+    order = []
+    recorded = []
+
+    def social(post):
+        order.append("social")
+        return {"bluesky": "https://bsky.app/profile/a.b/post/3k"}
+
+    def clock(post):
+        order.append("clock")
+        return {"clock": True}
+
+    def quiet(post):
+        order.append("quiet")
+        return None
+
+    def broken(post):
+        order.append("broken")
+        raise RuntimeError("boom")
+
+    def record(post, posts):
+        order.append("record")
+        recorded.append((post, posts))
+
+    with caplog.at_level(logging.ERROR):
+        main.poll_loop(
+            source,
+            Tracker(CONFIG),
+            [social, clock, quiet, broken],
+            interval_s=0.0,
+            record=record,
+            sleep=lambda s: None,
+            max_polls=5,
+        )
+    assert order == ["social", "clock", "quiet", "broken", "record"]
+    [(post, posts)] = recorded
+    assert isinstance(post, Post)
+    assert posts == {"bluesky": "https://bsky.app/profile/a.b/post/3k", "clock": True}
+    assert "sink" in caplog.text and "failed" in caplog.text
+
+
+def test_failing_record_is_logged(caplog):
+    source = FakeSource(snapshots(5000.0, 800.0, 300.0, 5000.0, None))
+
+    def record(post, posts):
+        raise OSError("disk full")
+
+    with caplog.at_level(logging.ERROR):
+        count = main.poll_loop(
+            source,
+            Tracker(CONFIG),
+            [],
+            interval_s=0.0,
+            record=record,
+            sleep=lambda s: None,
+            max_polls=5,
+        )
+    assert count == 1
+    assert "recording the sighting failed" in caplog.text
 
 
 def test_failing_sink_does_not_stop_the_others(caplog):

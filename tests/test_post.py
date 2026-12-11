@@ -1,6 +1,6 @@
 import json
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -110,9 +110,10 @@ class TestJsonl:
     def test_record_is_json_ready_and_si(self):
         rec = jsonl.record(SIGHTING)
         json.dumps(rec)
-        assert rec["schema"] == 3
+        assert rec["schema"] == 4
+        assert rec["id"] == "20260101T200231Z_a1b2c3"
         assert rec["route"] is None
-        assert rec["posted"] is None and rec["seen"] is None
+        assert rec["posted"] is None and rec["seen"] is None and rec["posts"] is None
         assert rec["samples"] == 22
         assert rec["first_seen_at"] == "2026-01-01T20:02:19+00:00"
         assert rec["closest"]["hex"] == "a1b2c3"
@@ -142,6 +143,17 @@ class TestJsonl:
             True,
             False,
         ]
+
+    def test_manifest_is_written_when_the_loop_has_one(self, tmp_path):
+        path = tmp_path / "s.jsonl"
+        log = jsonl.JsonlLog(path)
+        posts = {"bluesky": "https://bsky.app/profile/a.b/post/3k", "clock": True, "x": False}
+        log.post(Post(SIGHTING, IMAGE), posts)
+        log.post(Post(SIGHTING, IMAGE))
+        first, second = (json.loads(line) for line in path.read_text().splitlines())
+        assert first["posts"] == posts and first["posted"] is True
+        assert second["posts"] is None
+        assert jsonl.from_record(first) == SIGHTING
 
     def test_seen_round_trips_and_defaults(self):
         third = replace(SIGHTING, seen=3)
@@ -215,6 +227,23 @@ class TestImages:
         out = list(jsonl.read(path))
         assert out[0] == (SIGHTING, "20260101T200231Z_a1b2c3.png")
         assert out[1] == (replace(SIGHTING, samples=1), None)
+
+
+class TestSightingId:
+    def test_is_the_closest_approach_in_utc_and_the_address(self):
+        assert SIGHTING.id == "20260101T200231Z_a1b2c3"
+        pacific = replace(CLOSEST, observed_at=T0.astimezone(timezone(timedelta(hours=-8))))
+        assert replace(SIGHTING, closest=pacific).id == SIGHTING.id
+
+    def test_keeps_the_anonymous_marker_unlike_the_image_name(self):
+        anon = replace(SIGHTING, closest=replace(CLOSEST, hex="~f00001"))
+        assert anon.id == "20260101T200231Z_~f00001"
+        assert Post(anon).image_name == "20260101T200231Z_f00001.png"
+
+    def test_is_a_template_variable(self):
+        from abovetustin.post.template import variables
+
+        assert variables(SIGHTING, tz=UTC)["id"] == SIGHTING.id
 
 
 def test_summary_defaults_to_local_time():

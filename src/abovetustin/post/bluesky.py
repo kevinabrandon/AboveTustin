@@ -14,6 +14,13 @@ Every image is uploaded as a blob first, and Bluesky's CDN serves each blob
 at a public URL built from the account's DID and the blob's content hash.
 ``post`` returns those URLs, so another network that wants an image by URL
 rather than by upload (Threads) can point at the copy Bluesky already holds.
+
+The account's repository can hold more than posts. With ``manifest`` on,
+each posted sighting also becomes a small record of its own in a collection
+named by the config: the sighting's id and the URL of each post it became,
+on Bluesky, Threads and X. Anyone can list that collection without a key
+(``com.atproto.repo.listRecords``), so a web page showing the Bluesky posts
+can link each one to its twins.
 """
 
 from __future__ import annotations
@@ -24,7 +31,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from abovetustin.post import HostedImage, Post
+from abovetustin.post import HostedImage, Manifest, Post
 from abovetustin.post.links import Link, tracking_links
 from abovetustin.post.template import PostConfig, compose, matched_tags
 from abovetustin.post.text import summary
@@ -39,6 +46,11 @@ MAX_LENGTH = 300
 SEPARATOR = " · "
 #: Where Bluesky's CDN serves an uploaded image, full size, as a JPEG.
 CDN_IMAGE_URL = "https://cdn.bsky.app/img/feed_fullsize/plain/{did}/{cid}@jpeg"
+#: Where a post is read, from the record's AT URI.
+POST_URL = "https://bsky.app/profile/{handle}/post/{rkey}"
+#: The collection the sighting records go to unless the config names another:
+#: a reverse-domain name, this project's.
+DEFAULT_MANIFEST_COLLECTION = "io.github.kevinabrandon.abovetustin.sighting"
 
 _TOKENS = re.compile(r"\s+|\S+")
 # A word after the #, not all digits: "#2CloseForComfort" is a tag, "#2" is not.
@@ -52,6 +64,8 @@ class BlueskyConfig:
     service: str = "https://bsky.social"
     #: Post only sightings that matched a rule with one of these tags; empty means all.
     only_tagged: frozenset[str] = frozenset()
+    #: The collection each posted sighting's record goes to; None writes none.
+    manifest_collection: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +196,39 @@ class BlueskyPoster:
     def image_url(self, cid: str) -> str:
         """Where the CDN serves the blob with this content hash."""
         return CDN_IMAGE_URL.format(did=self.did, cid=cid)
+
+    def post_url(self, uri: str) -> str:
+        """Where the post with this AT URI is read; empty for an empty URI."""
+        if not uri:
+            return ""
+        return POST_URL.format(handle=self.config.handle, rkey=uri.rsplit("/", 1)[-1])
+
+    def publish_manifest(self, post: Post, posts: Manifest) -> str | None:
+        """Write the sighting's record: its id and the URL of each post it
+        became. Returns the record's AT URI, or None when the config asks for
+        no records or the sighting became no post with a URL."""
+        collection = self.config.manifest_collection
+        urls = {name: url for name, url in posts.items() if isinstance(url, str)}
+        if collection is None or not urls:
+            return None
+        if self._client is None:
+            self.login()
+        from atproto import models
+
+        sighting = post.sighting
+        record = {
+            "$type": collection,
+            "id": sighting.id,
+            "observedAt": sighting.closest.observed_at.isoformat(),
+            "posts": urls,
+        }
+        created = self._client.com.atproto.repo.create_record(
+            models.ComAtprotoRepoCreateRecord.Data(
+                repo=self.did, collection=collection, rkey=sighting.id, record=record
+            )
+        )
+        log.info("recorded sighting %s: %s", sighting.id, " ".join(sorted(urls)))
+        return str(getattr(created, "uri", ""))
 
 
 def tagged_for(post: Post, post_config: PostConfig, only_tagged: frozenset[str]) -> bool:

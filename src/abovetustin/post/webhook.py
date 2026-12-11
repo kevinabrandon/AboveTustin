@@ -28,7 +28,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from abovetustin import __version__
-from abovetustin.post import Post
+from abovetustin.post import Manifest, Post
 from abovetustin.post.template import (
     PostConfig,
     Rule,
@@ -110,10 +110,13 @@ class WebhookPoster:
         )
         self._worker.start()
 
-    def post(self, post: Post) -> None:
+    def post(self, post: Post) -> Manifest | None:
+        """Queue the request; returns the webhook's entry for the manifest
+        (its name, True) once it is queued, None when it did not fire."""
         if not should_fire(self.webhook, post, self.post_config):
-            return
+            return None
         self._queue.put(render_url(self.webhook, post, self.post_config))
+        return {self.webhook.name: True}
 
     def close(self, timeout_s: float | None = None) -> None:
         """Finish what is queued and stop the worker."""

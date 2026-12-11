@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from abovetustin import units
 from abovetustin.geomath import LatLonDeg
-from abovetustin.post.bluesky import BlueskyConfig
+from abovetustin.post.bluesky import DEFAULT_MANIFEST_COLLECTION, BlueskyConfig
 from abovetustin.post.links import SITES as LINK_SITES
 from abovetustin.post.template import (
     PHOTO_PLACEMENTS,
@@ -312,6 +312,7 @@ def parse(text: str) -> Config:
                 app_password=bluesky.string("app_password"),
                 service=bluesky.string("service", "https://bsky.social"),
                 only_tagged=bluesky_only,
+                manifest_collection=_manifest_collection(bluesky),
             )
             if bluesky.table
             else None
@@ -608,6 +609,20 @@ def _webhook(post: _Section, index: int, raw: Any, rules: tuple[Rule, ...]) -> W
     if "hours" in section.table:
         fields["hours"] = section.hours("hours")
     return WebhookConfig(**fields)
+
+
+def _manifest_collection(section: _Section) -> str | None:
+    """The collection the sighting records go to: the default one with
+    ``manifest = true``, another with ``manifest_collection``, none without."""
+    if not section.boolean("manifest", False):
+        return None
+    collection = section.string("manifest_collection", DEFAULT_MANIFEST_COLLECTION).strip()
+    if collection.count(".") < 2 or not all(collection.split(".")):
+        raise ConfigError(
+            f"[{section.name}] manifest_collection must be a reverse-domain name with at least "
+            f"three parts, like {DEFAULT_MANIFEST_COLLECTION}"
+        )
+    return collection
 
 
 class _Section:

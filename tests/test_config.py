@@ -273,6 +273,25 @@ class TestBlueskySection:
         with pytest.raises(config.ConfigError, match=r"\[bluesky\] is missing app_password"):
             config.parse(MINIMAL + '[bluesky]\nhandle = "a.b.c"\n')
 
+    def test_manifest_is_off_unless_asked_for(self):
+        section = '[bluesky]\nhandle = "a.b.c"\napp_password = "p"\n'
+        assert config.parse(MINIMAL + section).bluesky.manifest_collection is None
+        on = config.parse(MINIMAL + section + "manifest = true\n")
+        assert on.bluesky.manifest_collection == "io.github.kevinabrandon.abovetustin.sighting"
+        own = config.parse(
+            MINIMAL + section + 'manifest = true\nmanifest_collection = "com.example.above.pass"\n'
+        )
+        assert own.bluesky.manifest_collection == "com.example.above.pass"
+        off = config.parse(MINIMAL + section + 'manifest_collection = "com.example.above.pass"\n')
+        assert off.bluesky.manifest_collection is None
+
+    def test_manifest_collection_must_look_like_a_reverse_domain(self):
+        section = '[bluesky]\nhandle = "a.b.c"\napp_password = "p"\nmanifest = true\n'
+        with pytest.raises(config.ConfigError, match=r"manifest_collection must be"):
+            config.parse(MINIMAL + section + 'manifest_collection = "sightings"\n')
+        with pytest.raises(config.ConfigError, match=r"manifest_collection must be"):
+            config.parse(MINIMAL + section + 'manifest_collection = "a..b"\n')
+
 
 class TestThreadsSection:
     BLUESKY = '[bluesky]\nhandle = "a.b.c"\napp_password = "p"\n'

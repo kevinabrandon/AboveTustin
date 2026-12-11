@@ -303,6 +303,13 @@ def test_multipart_body_has_the_fields_and_the_file():
     assert body.count(f"--{boundary}".encode()) == 3
 
 
+def test_post_url_names_the_account_once_logged_in(tmp_path):
+    p, _, _ = poster(tmp_path)
+    assert p.post_url("1890") == "https://x.com/i/status/1890"
+    p.login()
+    assert p.post_url("1890") == "https://x.com/above_example/status/1890"
+
+
 def test_describe_error():
     assert x.describe_error(401, '{"title":"Unauthorized","detail":"Unauthorized"}') == (
         "HTTP 401: Unauthorized"
