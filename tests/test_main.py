@@ -1,11 +1,12 @@
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from abovetustin import main
 from abovetustin.aircraft import Aircraft
-from abovetustin.post import Post
+from abovetustin.post import HostedImage, Post
 from abovetustin.render import MapImage
 from abovetustin.source.readsb import Snapshot
 from abovetustin.tracker import Tracker, TrackerConfig
@@ -333,6 +334,76 @@ def test_fetch_failure_is_logged_and_skipped(caplog):
     assert "fetch failed: boom" in caplog.text
 
 
+class TestSocialSink:
+    class Bluesky:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.posts = []
+
+        def post(self, post):
+            from abovetustin.post import HostedImage
+            from abovetustin.post.bluesky import Published
+
+            if self.fail:
+                raise RuntimeError("502 Bad Gateway")
+            self.posts.append(post)
+            if post.skipped_by is not None:
+                return None
+            return Published("at://x", (HostedImage("https://cdn/x@jpeg", "alt"),))
+
+    class Threads:
+        def __init__(self, images="bluesky"):
+            from abovetustin.post.threads import ThreadsConfig
+
+            self.config = ThreadsConfig("T", Path("/nonexistent"), images=images)
+            self.posts = []
+
+        def post(self, post, images=()):
+            self.posts.append((post, tuple(images)))
+
+    def test_threads_gets_the_bluesky_images(self):
+        bluesky, threads = self.Bluesky(), self.Threads()
+        post = Post(make_sighting(), IMAGE)
+        main._social(bluesky, threads)(post)
+        assert bluesky.posts == [post]
+        assert threads.posts == [(post, (HostedImage("https://cdn/x@jpeg", "alt"),))]
+
+    def test_threads_posts_text_only_when_bluesky_fails(self, caplog):
+        bluesky, threads = self.Bluesky(fail=True), self.Threads()
+        post = Post(make_sighting(), IMAGE)
+        with caplog.at_level(logging.WARNING):
+            main._social(bluesky, threads)(post)
+        assert threads.posts == [(post, ())]
+        assert "Bluesky post failed" in caplog.text
+        assert "posting to Threads without images: the Bluesky post failed" in caplog.text
+
+    def test_no_warning_for_a_skipped_post_or_text_only_threads(self, caplog):
+        bluesky, threads = self.Bluesky(fail=True), self.Threads(images="none")
+        with caplog.at_level(logging.WARNING):
+            main._social(bluesky, threads)(Post(make_sighting(), IMAGE))
+        assert "without images" not in caplog.text
+        bluesky, threads = self.Bluesky(), self.Threads()
+        skipped = Post(make_sighting(), skipped_by="post.rules[0]")
+        main._social(bluesky, threads)(skipped)
+        assert threads.posts == [(skipped, ())]
+
+    def test_either_account_alone(self):
+        post = Post(make_sighting(), IMAGE)
+        threads = self.Threads()
+        main._social(None, threads)(post)
+        assert threads.posts == [(post, ())]
+        bluesky = self.Bluesky()
+        main._social(bluesky, None)(post)
+        assert bluesky.posts == [post]
+
+
+def make_sighting():
+    from abovetustin.tracker import Sighting
+
+    a = aircraft(500.0, 0)
+    return Sighting(a, T0, T0 + timedelta(seconds=5), 3)
+
+
 def test_failing_sink_does_not_stop_the_others(caplog):
     def bad(sighting):
         raise RuntimeError("no")
@@ -373,13 +444,51 @@ class TestCli:
         'distance_alarm = "1 mi"\nelevation_alarm_deg = 50\n'
     )
 
-    def test_live_run_needs_a_bluesky_section(self, tmp_path, capsys):
+    def test_live_run_needs_an_account_section(self, tmp_path, capsys):
         cfg = tmp_path / "c.toml"
         cfg.write_text(self.MINIMAL)
         with pytest.raises(SystemExit) as exc:
             main.main(["run", "--config", str(cfg)])
         assert exc.value.code == 2
-        assert "no [bluesky] section" in capsys.readouterr().err
+        assert "no [bluesky] or [threads] section" in capsys.readouterr().err
+
+    THREADS = '[threads]\naccess_token = "TH"\n'
+
+    def test_live_run_fails_fast_on_a_bad_threads_token(self, tmp_path, capsys, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(
+            self.MINIMAL + '[bluesky]\nhandle = "a.b"\napp_password = "p"\n' + self.THREADS
+        )
+        monkeypatch.setattr(main.BlueskyPoster, "login", lambda self: "did:plc:x")
+
+        def refuse(self):
+            raise RuntimeError("HTTP 400: Invalid OAuth access token (code 190)")
+
+        monkeypatch.setattr(main.ThreadsPoster, "login", refuse)
+        with pytest.raises(SystemExit) as exc:
+            main.main(["run", "--config", str(cfg)])
+        assert exc.value.code == 2
+        err = capsys.readouterr().err
+        assert "Threads login failed: HTTP 400: Invalid OAuth access token" in err
+        assert "TH" not in err.replace("Threads", "")
+
+    def test_check_reports_the_threads_login(self, tmp_path, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + self.THREADS.replace("\n", '\nimages = "none"\n', 1))
+        snap = Snapshot(T0, 0, ())
+        monkeypatch.setattr(main.readsb, "fetch", lambda url, receiver, timeout_s: snap)
+        monkeypatch.setattr(main.ThreadsPoster, "login", lambda self: "above.example")
+        with caplog.at_level(logging.INFO):
+            assert main.main(["check", "--config", str(cfg)]) == 0
+        assert not any("bluesky" in r.getMessage() for r in caplog.records)
+
+        def refuse(self):
+            raise RuntimeError("HTTP 400: Invalid OAuth access token (code 190)")
+
+        monkeypatch.setattr(main.ThreadsPoster, "login", refuse)
+        with caplog.at_level(logging.ERROR):
+            assert main.main(["check", "--config", str(cfg)]) == 1
+        assert "threads: the token was not accepted: HTTP 400" in caplog.text
 
     def test_live_run_fails_fast_on_bad_login(self, tmp_path, capsys, monkeypatch):
         cfg = tmp_path / "c.toml"

@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from abovetustin import config as config_module
-from abovetustin.post import Post
+from abovetustin.post import HostedImage, Post
 from abovetustin.post.bluesky import MAX_LENGTH, BlueskyPoster, footer_length
 from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
@@ -20,6 +20,7 @@ from abovetustin.post.links import tracking_links
 from abovetustin.post.seen import SeenCounter
 from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
+from abovetustin.post.threads import ThreadsPoster
 from abovetustin.post.webhook import WebhookPoster, render_url
 from abovetustin.render import MapImage
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer, browser_problem
@@ -139,7 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     show.add_argument("-v", "--verbose", action="store_true")
     check = commands.add_parser(
         "check",
-        help="verify the config, the receiver, the browser and the Bluesky login, then exit",
+        help="verify the config, the receiver, the browser and the account logins, then exit",
     )
     check.add_argument("--config", type=Path, default=config_path)
     check.add_argument("-v", "--verbose", action="store_true")
@@ -167,16 +168,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     sinks: list[Sink] = [seen.post, JsonlLog(cfg.log_path).post, ImageDirectory(cfg.image_dir).post]
     if args.dry_run:
         mode = "dry run, posting nowhere"
-    elif cfg.bluesky is None:
-        parser.exit(2, "error: no [bluesky] section in the config; add one or run with --dry-run\n")
+    elif cfg.bluesky is None and cfg.threads is None:
+        parser.exit(
+            2,
+            "error: no [bluesky] or [threads] section in the config; add one or run with "
+            "--dry-run\n",
+        )
     else:
-        poster = BlueskyPoster(cfg.bluesky, cfg.post)
-        try:
-            poster.login()
-        except Exception as exc:
-            parser.exit(2, f"error: Bluesky login as {cfg.bluesky.handle} failed: {exc}\n")
-        sinks.append(poster.post)
-        mode = f"posting to Bluesky as {cfg.bluesky.handle}"
+        bluesky = threads = None
+        accounts = []
+        if cfg.bluesky is not None:
+            bluesky = BlueskyPoster(cfg.bluesky, cfg.post)
+            try:
+                bluesky.login()
+            except Exception as exc:
+                parser.exit(2, f"error: Bluesky login as {cfg.bluesky.handle} failed: {exc}\n")
+            accounts.append(f"Bluesky as {cfg.bluesky.handle}")
+        if cfg.threads is not None:
+            threads = ThreadsPoster(cfg.threads, cfg.post)
+            try:
+                username = threads.login()
+            except Exception as exc:
+                parser.exit(2, f"error: Threads login failed: {exc}\n")
+            accounts.append(f"Threads as {username}")
+        sinks.append(_social(bluesky, threads))
+        mode = "posting to " + " and ".join(accounts)
         for webhook in cfg.webhooks:
             sinks.append(WebhookPoster(webhook, cfg.post).post)
         if cfg.webhooks:
@@ -239,9 +255,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+def _social(bluesky: BlueskyPoster | None, threads: ThreadsPoster | None) -> Sink:
+    """One sink for the social accounts, Bluesky first: Threads fetches its
+    images from the copies the Bluesky post uploaded, so it goes second, and
+    posts text only when Bluesky failed or is not configured."""
+
+    def sink(post: Post) -> None:
+        images: Sequence[HostedImage] = ()
+        failed = False
+        if bluesky is not None:
+            try:
+                published = bluesky.post(post)
+                if published is not None:
+                    images = published.images
+            except Exception:
+                log.exception("Bluesky post failed")
+                failed = True
+        if threads is not None:
+            if failed and post.skipped_by is None and threads.config.images == "bluesky":
+                log.warning("posting to Threads without images: the Bluesky post failed")
+            threads.post(post, images)
+
+    return sink
+
+
 def _check(cfg: config_module.Config, verbose: bool = False) -> int:
     """Fail fast on anything the service would fail on: an unreachable receiver,
-    a browser that will not launch or a bad Bluesky login. Exit status 0 means
+    a browser that will not launch or a bad login. Exit status 0 means
     run will start cleanly.
     Webhooks are not called: the config load validated them, and a display
     that happens to be busy or off should not keep the service down. With
@@ -278,13 +318,19 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
             )
             return 1
         log.info("browser: %s launches", browser)
-    if cfg.bluesky is None:
-        log.info("bluesky: not configured; run would need --dry-run")
-    else:
+    if cfg.bluesky is None and cfg.threads is None:
+        log.info("accounts: none configured; run would need --dry-run")
+    if cfg.bluesky is not None:
         try:
             BlueskyPoster(cfg.bluesky, cfg.post).login()
         except Exception as exc:
             log.error("bluesky: login as %s failed: %s", cfg.bluesky.handle, exc)
+            return 1
+    if cfg.threads is not None:
+        try:
+            ThreadsPoster(cfg.threads, cfg.post).login()
+        except Exception as exc:
+            log.error("threads: the token was not accepted: %s", exc)
             return 1
     if cfg.aeroapi is not None:
         try:

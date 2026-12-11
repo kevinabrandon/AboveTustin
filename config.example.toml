@@ -350,6 +350,29 @@ append = "${seen_ordinal} sighting."
 
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.
-# Without this section the bot only logs and renders.
+# Without this section, or a [threads] one, the bot only logs and renders.
 # handle = "yourbot.bsky.social"
 # app_password = "xxxx-xxxx-xxxx-xxxx"
+
+# [threads]
+# Post to Threads as well, the same text and images. Threads takes no uploads:
+# it fetches each image from a public URL, so the images are the copies the
+# Bluesky post has just uploaded, served by Bluesky's CDN (images = "bluesky",
+# which needs the [bluesky] section above), or the post is text only
+# (images = "none"). The tracking links are written out under the text, since
+# Threads links a bare URL.
+#
+# The token is a long-lived user access token. At developers.facebook.com,
+# create an app with the Threads use case, add the posting account as a Threads
+# tester (and accept the invitation in the Threads app: Settings > Account >
+# Website permissions > Invites), then generate a token with threads_basic and
+# threads_content_publish. It lasts 60 days; the bot refreshes it before then
+# and keeps the current one in token_path (mode 0600), so the token here is
+# only the first. Change it here to start over from a new one.
+# access_token = "THAA..."
+# images = "bluesky"
+# Hashtags are plain text on Threads, which has one topic tag per post instead:
+# the first rule tag the post earned is sent as that tag.
+# topic_tag = true
+# token_path = "~/.local/share/abovetustin/threads_token.json"
+# timeout = "30 s"
