@@ -60,6 +60,7 @@ def test_example_file_parses():
         "#Military",
         "#Helicopter",
         "#AirAmbulance",
+        "#Oddball",
         "#Vintage",
         "#Interesting",
         None,
