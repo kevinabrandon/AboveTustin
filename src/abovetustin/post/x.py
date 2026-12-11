@@ -249,6 +249,11 @@ class XPoster:
         log.info("posted to X: %s", text.replace("\n", " / "))
         return str(reply["data"]["id"])
 
+    def post_url(self, post_id: str) -> str:
+        """Where the post with this id is read. X redirects ``i/status`` to the
+        right account, for when the username is not known."""
+        return f"https://x.com/{self.username or 'i'}/status/{post_id}"
+
     def _upload(self, data: bytes, alt: str) -> str:
         """Upload one image and, when asked, set its alt text; returns the media id."""
         media_type = "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"

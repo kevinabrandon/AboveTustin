@@ -70,7 +70,11 @@ own log, so a template or a rule can say when one is back (`${seen}`,
 The text comes from a template, and rules in the config add hashtags, swap in a
 different template or skip the post altogether, by altitude, distance, speed,
 heading, time of day, aircraft type, operator, age, military flag or whether the
-route is known. Every sighting, posted or not, is appended to a JSON Lines log.
+route is known. Every sighting, posted or not, is appended to a JSON Lines log
+under an id of its own, with a manifest of where it went: the URL of each post it
+became and each webhook that was called. The Bluesky account can carry that
+manifest too, as a public record per sighting that a web page can read without a
+key, to link a Bluesky post to its Threads and X twins.
 
 Each sighting is filled in from beyond the receiver:
 
@@ -98,12 +102,6 @@ shared ones, and can be limited to sightings with certain tags.
 Besides Bluesky, Threads and X, a sighting can be sent to any HTTP endpoint through
 **webhooks**, each with its own template and rules, for a display or a database
 of your own.
-
-## What's next
-
-- [ ] X posts
-- [ ] Other photo sources beside planespotters.net, so a post might carry
-      several photos of the aircraft with the map
 
 ## History
 

@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from abovetustin import config as config_module
-from abovetustin.post import HostedImage, Post
+from abovetustin.post import HostedImage, Manifest, Post
 from abovetustin.post import bluesky as bluesky_module
 from abovetustin.post import threads as threads_module
 from abovetustin.post import x as x_module
@@ -45,8 +45,11 @@ from abovetustin.tracker import Sighting, Tracker
 
 log = logging.getLogger("abovetustin")
 
-#: Anything that accepts a completed post: the JSONL log, the image directory, a social poster.
-Sink = Callable[[Post], None]
+#: Anything that accepts a completed post: the image directory, the social
+#: accounts, a webhook. It may return what it did with the post, for the manifest.
+Sink = Callable[[Post], Manifest | None]
+#: Writes the sighting down once every sink has had it, with the manifest: the JSONL log.
+Record = Callable[[Post, Manifest], None]
 #: Produces the map image for a sighting, or None if it cannot.
 Render = Callable[[Sighting], MapImage | None]
 #: Adds what the receiver could not know, such as the route, to a completed sighting.
@@ -67,16 +70,18 @@ def poll_loop(
     skip: Skip | None = None,
     render: Render | None = None,
     photo: FindPhoto | None = None,
+    record: Record | None = None,
     when_idle: Callable[[], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     max_polls: int | None = None,
 ) -> int:
     """Poll ``fetch`` every ``interval_s``, feed the tracker, pass each
     completed sighting through ``enrich``, render an image for it, find its
-    ``photo`` and hand the post to every sink. A sighting ``skip`` gives a reason for goes to the
-    sinks unrendered and marked, so the log keeps it and the posters leave it.
-    Returns the number of sightings. A failing fetch is logged and skipped; a
-    failing sink is logged and the others still run.
+    ``photo`` and hand the post to every sink, then to ``record`` with the
+    manifest of what the sinks did with it. A sighting ``skip`` gives a reason
+    for goes to the sinks unrendered and marked, so the log keeps it and the
+    posters leave it. Returns the number of sightings. A failing fetch is
+    logged and skipped; a failing sink is logged and the others still run.
     ``when_idle`` runs on polls where nothing is being tracked, for
     housekeeping that would disturb a track.
     """
@@ -114,11 +119,20 @@ def poll_loop(
                         render(sighting) if render is not None else None,
                         photo(sighting) if photo is not None else None,
                     )
+                posts: Manifest = {}
                 for sink in sinks:
                     try:
-                        sink(post)
+                        went = sink(post)
                     except Exception:
                         log.exception("sink %r failed", sink)
+                        continue
+                    if went:
+                        posts.update(went)
+                if record is not None:
+                    try:
+                        record(post, posts)
+                    except Exception:
+                        log.exception("recording the sighting failed")
             if when_idle is not None and not tracker.in_progress():
                 when_idle()
         sleep(interval_s)
@@ -203,7 +217,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     seen = SeenCounter.load(cfg.log_path, cfg.post)
     log.info("%d posted sightings of %d aircraft in the log so far", seen.total, seen.aircraft)
-    sinks: list[Sink] = [seen.post, JsonlLog(cfg.log_path).post, ImageDirectory(cfg.image_dir).post]
+    sinks: list[Sink] = [seen.post, ImageDirectory(cfg.image_dir).post]
+    record = JsonlLog(cfg.log_path).post
     if args.dry_run:
         mode = "dry run, posting nowhere"
     elif cfg.bluesky is None and cfg.threads is None and cfg.x is None:
@@ -283,6 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 enrich=enrich,
                 skip=skip,
                 photo=find_photo,
+                record=record,
             )
         else:
             with Tar1090Renderer(cfg.render, cfg.receiver) as renderer:
@@ -295,6 +311,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     skip=skip,
                     render=lambda s: _render_or_none(renderer, s, photos),
                     photo=find_photo,
+                    record=record,
                     when_idle=renderer.reload_if_stale,
                 )
     except KeyboardInterrupt:
@@ -308,9 +325,13 @@ def _social(
     """One sink for the social accounts, Bluesky first: Threads fetches its
     images from the copies the Bluesky post uploaded, so it goes second, and
     posts text only when Bluesky failed or is not configured. X uploads its
-    own and goes last; one account failing does not stop the others."""
+    own and goes last; one account failing does not stop the others. The
+    manifest it returns has each account's post URL, and once every account
+    has had the post it goes into the Bluesky account's repository as the
+    sighting's record, when the config asks for one."""
 
-    def sink(post: Post) -> None:
+    def sink(post: Post) -> Manifest:
+        posts: Manifest = {}
         images: Sequence[HostedImage] = ()
         failed = False
         if bluesky is not None:
@@ -318,23 +339,47 @@ def _social(
                 published = bluesky.post(post)
                 if published is not None:
                     images = published.images
+                    posts["bluesky"] = bluesky.post_url(published.uri) or True
             except Exception:
                 log.exception("Bluesky post failed")
                 failed = True
+                posts["bluesky"] = False
         if threads is not None:
             if failed and post.skipped_by is None and threads.config.images == "bluesky":
                 log.warning("posting to Threads without images: the Bluesky post failed")
             try:
-                threads.post(post, images)
+                posted = threads.post(post, images)
+                if posted is not None:
+                    posts["threads"] = _url_or_true(threads.permalink, posted, "Threads")
             except Exception:
                 log.exception("Threads post failed")
+                posts["threads"] = False
         if x is not None:
             try:
-                x.post(post)
+                posted = x.post(post)
+                if posted is not None:
+                    posts["x"] = x.post_url(posted)
             except Exception:
                 log.exception("X post failed")
+                posts["x"] = False
+        if bluesky is not None and posts:
+            try:
+                bluesky.publish_manifest(post, posts)
+            except Exception:
+                log.exception("recording the sighting on Bluesky failed")
+        return posts
 
     return sink
+
+
+def _url_or_true(lookup: Callable[[str], str], post_id: str, network: str) -> str | bool:
+    """The post's URL, or True when the network would not say: the post is
+    there either way."""
+    try:
+        return lookup(post_id)
+    except Exception as exc:
+        log.warning("%s post %s is up, but its URL could not be fetched: %s", network, post_id, exc)
+        return True
 
 
 def _check(cfg: config_module.Config, verbose: bool = False) -> int:

@@ -75,6 +75,16 @@ class FakeClient:
         self.service = service
         self.calls = []
         self.blobs = {}
+        self.com = _Namespace(atproto=_Namespace(repo=_Namespace(create_record=self.create_record)))
+
+    def create_record(self, data):
+        self.calls.append(("create_record", data.collection, data.rkey, dict(data.record)))
+
+        class Created:
+            uri = f"at://did:plc:fake/{data.collection}/{data.rkey}"
+            cid = "bafyreirecord"
+
+        return Created()
 
     def login(self, handle, password):
         self.calls.append(("login", handle, password))
@@ -114,6 +124,11 @@ class FakeClient:
         return Record()
 
 
+class _Namespace:
+    def __init__(self, **attrs):
+        self.__dict__.update(attrs)
+
+
 def links_in(body):
     """(url, linked text) per link facet; facet indices are UTF-8 byte offsets."""
     raw = body.build_text().encode()
@@ -124,7 +139,7 @@ def links_in(body):
     ]
 
 
-def make_poster(post_config=POST_CONFIG):
+def make_poster(post_config=POST_CONFIG, **overrides):
     clients = []
 
     def factory(service):
@@ -132,8 +147,56 @@ def make_poster(post_config=POST_CONFIG):
         clients.append(client)
         return client
 
-    config = bluesky.BlueskyConfig(handle="above.example.com", app_password="xxxx-xxxx")
+    config = bluesky.BlueskyConfig(
+        handle="above.example.com", app_password="xxxx-xxxx", **overrides
+    )
     return bluesky.BlueskyPoster(config, post_config, client_factory=factory), clients
+
+
+def test_post_url_names_the_handle_and_the_record_key():
+    poster, _ = make_poster()
+    assert (
+        poster.post_url("at://did:plc:fake/app.bsky.feed.post/3k")
+        == "https://bsky.app/profile/above.example.com/post/3k"
+    )
+    assert poster.post_url("") == ""
+
+
+class TestManifestRecord:
+    POSTS = {
+        "bluesky": "https://bsky.app/profile/above.example.com/post/3k",
+        "threads": "https://www.threads.net/@above/post/C1",
+        "x": True,
+        "clock": True,
+    }
+
+    def test_goes_to_the_collection_under_the_sighting_id_with_the_urls(self):
+        poster, clients = make_poster(manifest_collection="io.example.sighting")
+        uri = poster.publish_manifest(Post(SIGHTING, IMAGE), self.POSTS)
+        assert uri == f"at://did:plc:fake/io.example.sighting/{SIGHTING.id}"
+        kind, collection, rkey, record = clients[0].calls[-1]
+        assert (kind, collection, rkey) == ("create_record", "io.example.sighting", SIGHTING.id)
+        assert record == {
+            "$type": "io.example.sighting",
+            "id": SIGHTING.id,
+            "observedAt": SIGHTING.closest.observed_at.isoformat(),
+            "posts": {
+                "bluesky": "https://bsky.app/profile/above.example.com/post/3k",
+                "threads": "https://www.threads.net/@above/post/C1",
+            },
+        }
+
+    def test_logs_in_first_when_it_must(self):
+        poster, clients = make_poster(manifest_collection="io.example.sighting")
+        poster.publish_manifest(Post(SIGHTING), self.POSTS)
+        assert [c[0] for c in clients[0].calls] == ["login", "create_record"]
+
+    def test_nothing_without_a_collection_or_a_url(self):
+        poster, clients = make_poster()
+        assert poster.publish_manifest(Post(SIGHTING), self.POSTS) is None
+        poster, clients = make_poster(manifest_collection="io.example.sighting")
+        assert poster.publish_manifest(Post(SIGHTING), {"clock": True, "x": False}) is None
+        assert clients == []
 
 
 def test_login_uses_handle_and_app_password():

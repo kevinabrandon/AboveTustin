@@ -161,6 +161,12 @@ class TestPoster:
             poster.close(timeout_s=5)
         assert "webhook clock answered 404" in caplog.text
 
+    def test_reports_its_name_for_the_manifest_once_queued(self):
+        poster = WebhookPoster(CLOCK, POST_CONFIG, FakeSend())
+        assert poster.post(Post(SIGHTING)) == {"clock": True}
+        assert poster.post(Post(SIGHTING, skipped_by="post.rules[1]")) is None
+        poster.close(timeout_s=5)
+
     def test_get_method_and_timeout_travel(self):
         send = FakeSend()
         poster = WebhookPoster(replace(CLOCK, method="GET", timeout_s=5.0), POST_CONFIG, send)

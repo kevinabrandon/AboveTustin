@@ -27,6 +27,7 @@ from abovetustin.units import Magnitude
 
 #: Placeholders a template may use, with what each one renders.
 VARIABLES = {
+    "id": "the sighting's id, time of closest approach and address: 20260101T200231Z_a1b2c3",
     "flight": "callsign, else registration, else the address",
     "icao": "the 24-bit address, upper case",
     "registration": "registration, if known",
@@ -260,6 +261,7 @@ def variables(sighting: Sighting, tz: tzinfo | None = None) -> dict[str, str]:
     dest = None if leg is None else leg.destination
 
     return {
+        "id": sighting.id,
         "flight": a.ident,
         "icao": a.hex.upper(),
         "registration": a.registration or UNKNOWN,

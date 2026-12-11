@@ -8,6 +8,13 @@ from abovetustin.render import MapImage
 from abovetustin.source.photos import Photo
 from abovetustin.tracker import Sighting
 
+#: Where a post went, by sink: the URL of the post it became on a social
+#: network (True when it was posted but the URL could not be learned), True
+#: for a webhook that was called, False where the sending failed. A sink the
+#: post never reached, because it was not configured or its filter held, is
+#: absent.
+Manifest = dict[str, str | bool]
+
 
 @dataclass(frozen=True, slots=True)
 class Post:

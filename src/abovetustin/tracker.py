@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from abovetustin.aircraft import Aircraft
 from abovetustin.route import Route
@@ -68,6 +68,15 @@ class Sighting:
     #: time, from the bot's own log; None for an anonymous address or when
     #: nobody counted.
     seen: int | None = None
+
+    @property
+    def id(self) -> str:
+        """A name for this pass, the same wherever it is written down: the
+        moment of closest approach in UTC and the aircraft's address, as
+        ``20260101T200231Z_a1b2c3``. It sorts in time order, and an anonymous
+        address keeps its ``~``."""
+        a = self.closest
+        return f"{a.observed_at.astimezone(UTC):%Y%m%dT%H%M%SZ}_{a.hex}"
 
 
 @dataclass(slots=True)

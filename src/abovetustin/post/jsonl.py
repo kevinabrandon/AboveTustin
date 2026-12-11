@@ -15,30 +15,37 @@ from pathlib import Path
 from typing import Any
 
 from abovetustin.aircraft import Aircraft
-from abovetustin.post import Post
+from abovetustin.post import Manifest, Post
 from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
 #: 2 added ``route``; a schema 1 record reads back with no route. 3 added
 #: ``posted`` (whether the sighting went to the posters, or was skipped by a
 #: rule) and ``seen``; an older record has neither, and ``post.seen`` judges
-#: it by the current skip rules.
-SCHEMA_VERSION = 3
+#: it by the current skip rules. 4 added ``id`` and ``posts``, the manifest
+#: of where the sighting went (see :data:`abovetustin.post.Manifest`); an
+#: older record's id is still derivable, its manifest is unknown.
+SCHEMA_VERSION = 4
 
 
 def record(
-    sighting: Sighting, image_name: str | None = None, posted: bool | None = None
+    sighting: Sighting,
+    image_name: str | None = None,
+    posted: bool | None = None,
+    posts: Manifest | None = None,
 ) -> dict[str, Any]:
     """The JSON-ready form of a sighting."""
     closest = asdict(sighting.closest)
     closest["observed_at"] = sighting.closest.observed_at.isoformat()
     return {
         "schema": SCHEMA_VERSION,
+        "id": sighting.id,
         "first_seen_at": sighting.first_seen_at.isoformat(),
         "last_seen_at": sighting.last_seen_at.isoformat(),
         "samples": sighting.samples,
         "image": image_name,
         "posted": posted,
+        "posts": posts,
         "seen": sighting.seen,
         "closest": closest,
         "route": None if sighting.route is None else asdict(sighting.route),
@@ -90,9 +97,11 @@ class JsonlLog:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def post(self, post: Post) -> None:
+    def post(self, post: Post, posts: Manifest | None = None) -> None:
+        """Append the sighting, with the manifest of where it went when the
+        poll loop has one: it calls this last, after the other sinks."""
         image_name = post.image_name if post.image is not None else None
-        rec = record(post.sighting, image_name, posted=post.skipped_by is None)
+        rec = record(post.sighting, image_name, posted=post.skipped_by is None, posts=posts)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a") as f:
             f.write(json.dumps(rec, separators=(",", ":")) + "\n")
