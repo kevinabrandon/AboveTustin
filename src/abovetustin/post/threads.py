@@ -246,7 +246,9 @@ class ThreadsPoster:
 
     def _container(self, text: str, images: Sequence[HostedImage], tag: str | None) -> str:
         """Create the media container for the post and return its id: text
-        only, one image, or a carousel of one container per image."""
+        only, one image, or a carousel of one container per image. Threads
+        refuses a carousel whose items it has not finished fetching (HTTP 400,
+        code 100, subcode 4279004), so each item is waited for first."""
         path = f"{self.user_id}/threads"
         if not images:
             reply = self._post(path, media_type="TEXT", text=text, topic_tag=tag)
@@ -271,6 +273,8 @@ class ThreadsPoster:
                 )["id"]
                 for image in images
             ]
+            for child in children:
+                self._wait_ready(str(child))
             reply = self._post(
                 path,
                 media_type="CAROUSEL",
