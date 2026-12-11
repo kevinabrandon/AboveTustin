@@ -393,3 +393,35 @@ class TestLogin:
         store.clear()
         assert store.load() is None
         store.clear()
+
+
+def test_receive_redirect_takes_one_request_and_answers_it():
+    import socket
+    import threading
+    import urllib.request
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    uri = f"http://127.0.0.1:{port}/callback"
+    got = {}
+
+    def browser():
+        for _ in range(50):
+            try:
+                with urllib.request.urlopen(f"{uri}?state=s&code=c", timeout=1) as r:
+                    got["body"] = r.read()
+                return
+            except OSError:
+                import time
+
+                time.sleep(0.05)
+
+    t = threading.Thread(target=browser)
+    t.start()
+    landed = x.receive_redirect(uri, timeout_s=5)
+    t.join()
+    assert landed == f"{uri}?state=s&code=c"
+    assert b"can be closed" in got["body"]
+    with pytest.raises(XError, match="no browser arrived"):
+        x.receive_redirect(uri, timeout_s=0.2)

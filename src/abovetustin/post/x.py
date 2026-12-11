@@ -30,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -55,9 +56,12 @@ AUTHORIZE_URL = "https://x.com/i/oauth2/authorize"
 #: What the bot needs: read and write posts, read its own user, upload
 #: media, and a refresh token.
 SCOPES = ("tweet.read", "tweet.write", "users.read", "media", "offline.access")
-#: Where the browser lands after the account approves the app; nothing need
-#: listen there, the URL it shows is pasted back.
+#: Where the browser lands after the account approves the app: x-login
+#: listens there itself, or the address it shows is pasted back within the
+#: 30 seconds the code lives.
 DEFAULT_REDIRECT_URI = "http://localhost:8765/callback"
+#: How long x-login waits at the redirect URI for the browser.
+LISTEN_TIMEOUT_S = 600.0
 USER_AGENT = f"abovetustin/{__version__}"
 #: Refresh the access token when it has less than this of its two hours left.
 REFRESH_WHEN_LEFT = timedelta(minutes=10)
@@ -523,3 +527,29 @@ class LoginStore:
 
     def clear(self) -> None:
         self.path.unlink(missing_ok=True)
+
+
+def receive_redirect(redirect_uri: str, timeout_s: float = LISTEN_TIMEOUT_S) -> str:
+    """Serve the redirect URI's host and port for one request, the browser
+    arriving from X, and return the address it asked for. The browser gets a
+    line saying it can be closed."""
+    parts = urlsplit(redirect_uri)
+    landed: dict[str, str] = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            landed["path"] = self.path
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"abovetustin has the code; this tab can be closed.\n")
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with HTTPServer((parts.hostname or "localhost", parts.port or 80), Handler) as server:
+        server.timeout = timeout_s
+        server.handle_request()
+    if "path" not in landed:
+        raise XError(f"no browser arrived at {redirect_uri} within {timeout_s:.0f} s")
+    return f"{parts.scheme}://{parts.netloc}{landed['path']}"

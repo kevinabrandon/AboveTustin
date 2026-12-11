@@ -155,8 +155,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=(
             "Prints the URL at which the posting account approves the app, then trades the "
             "code the browser comes back with for the access and refresh tokens to put in "
-            "[x]. Run it once for the URL and again with --redirected, or at a terminal "
-            "where it asks."
+            "[x]. With --listen it answers the redirect URI itself and finishes on its own; "
+            "otherwise run it once for the URL and again with --redirected (within the 30 "
+            "seconds the code lives), or at a terminal, where it asks."
         ),
     )
     login.add_argument("--config", type=Path, default=config_path)
@@ -172,6 +173,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--redirected",
         metavar="URL",
         help="the address the browser landed on after approving (or just the code in it)",
+    )
+    login.add_argument(
+        "--listen",
+        action="store_true",
+        help="serve the redirect URI's port and finish when the browser arrives",
     )
     login.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
@@ -193,7 +199,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "check":
         return _check(cfg, args.verbose)
     if args.command == "x-login":
-        return _x_login(cfg, args.redirect_uri, tuple(args.scopes), args.redirected)
+        return _x_login(cfg, args.redirect_uri, tuple(args.scopes), args.redirected, args.listen)
 
     seen = SeenCounter.load(cfg.log_path, cfg.post)
     log.info("%d posted sightings of %d aircraft in the log so far", seen.total, seen.aircraft)
@@ -437,12 +443,18 @@ NO_X_TOKENS = "[x] has no access_token and refresh_token yet; run abovetustin x-
 
 
 def _x_login(
-    cfg: config_module.Config, redirect_uri: str, scopes: tuple[str, ...], redirected: str | None
+    cfg: config_module.Config,
+    redirect_uri: str,
+    scopes: tuple[str, ...],
+    redirected: str | None,
+    listen: bool = False,
 ) -> int:
     """Walk through X's browser authorization. Without ``redirected``, start
-    one: print the URL and keep what the exchange will need (or, at a
-    terminal, ask for the result right away). With it, finish: trade the
-    code for the tokens and print them as the [x] lines to paste."""
+    one: print the URL, then wait at the redirect URI for the browser
+    (``listen``), ask for the address it landed on (at a terminal), or keep
+    what the exchange will need for a second run. With ``redirected``,
+    finish: trade the code for the tokens and print them as the [x] lines to
+    paste. The code lives 30 seconds, so the two-run way wants a quick hand."""
     if cfg.x is None:
         print(
             "error: x-login needs an [x] section with client_id (and client_secret)",
@@ -456,14 +468,28 @@ def _x_login(
         store.save(login)
         print(
             "Open this as the account the bot will post as, and approve:\n\n"
-            f"  {x_module.authorize_url(cfg.x.client_id, login, challenge)}\n\n"
-            "The browser then lands on the redirect URI, which need not answer; copy the "
-            "whole address from its location bar."
+            f"  {x_module.authorize_url(cfg.x.client_id, login, challenge)}\n",
+            flush=True,
         )
-        if not sys.stdin.isatty():
-            print("\nThen run:  abovetustin x-login --redirected '<that address>'")
+        if listen:
+            print(f"Waiting at {redirect_uri} for the browser...", flush=True)
+            try:
+                redirected = x_module.receive_redirect(redirect_uri)
+            except (x_module.XError, OSError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+        elif not sys.stdin.isatty():
+            print(
+                "The browser then lands on the redirect URI, which need not answer; within 30 "
+                "seconds, run:  abovetustin x-login --redirected '<the address in its location "
+                "bar>'"
+            )
             return 0
-        redirected = input("\nPaste it here: ")
+        else:
+            redirected = input(
+                "The browser then lands on the redirect URI, which need not answer. Within 30 "
+                "seconds, paste the address in its location bar here: "
+            )
     else:
         login = store.load()
         if login is None:

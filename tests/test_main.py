@@ -556,6 +556,24 @@ class TestCli:
         assert main.main(["x-login", "--config", str(cfg), "--redirected", landed]) == 2
         assert "no login in progress" in capsys.readouterr().err
 
+        # --listen: the command catches the browser itself and finishes in one run.
+        seen = {}
+
+        def receive(redirect_uri, timeout_s=0):
+            seen["uri"] = redirect_uri
+            state = (tmp_path / "x_login.json").read_text()
+            import json
+
+            return f"{redirect_uri}?state={json.loads(state)['state']}&code=code2"
+
+        monkeypatch.setattr(main.x_module, "receive_redirect", receive)
+        assert main.main(["x-login", "--config", str(cfg), "--listen"]) == 0
+        out = capsys.readouterr().out
+        assert seen["uri"] == "http://localhost:8765/callback"
+        assert "Waiting at http://localhost:8765/callback" in out
+        assert 'access_token = "A1"' in out and exchanged[-1]["code"] == ["code2"]
+        assert not (tmp_path / "x_login.json").exists()
+
     def test_x_without_tokens_is_told_to_log_in(self, tmp_path, capsys, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"
         cfg.write_text(self.MINIMAL + '[x]\nclient_id = "CID"\nclient_secret = "CS"\n')

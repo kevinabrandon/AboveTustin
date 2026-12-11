@@ -409,9 +409,10 @@ append = "${seen_ordinal} sighting."
 # At console.x.com create a project and an app, set the app's user
 # authentication to read and write with http://localhost:8765/callback among
 # its callback URLs, and take the OAuth 2.0 client id and secret from its Keys
-# and tokens page. Then run `abovetustin x-login`: it prints a URL at which the
-# posting account approves the app, and turns the address the browser lands on
-# into the access_token and refresh_token below. (The console's own token
+# and tokens page. Then run `abovetustin x-login --listen` where a browser can
+# reach port 8765 (or through an ssh tunnel to it): it prints a URL at which the
+# posting account approves the app, catches the browser coming back and prints
+# the access_token and refresh_token below. (The console's own token
 # generator cannot grant the media scope, so a pair from there posts text but
 # cannot upload an image; the consumer key and bearer token are not needed.)
 # The access token lasts two hours; the bot trades the refresh token for a new
