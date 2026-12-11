@@ -273,6 +273,47 @@ class TestBlueskySection:
             config.parse(MINIMAL + '[bluesky]\nhandle = "a.b.c"\n')
 
 
+class TestThreadsSection:
+    BLUESKY = '[bluesky]\nhandle = "a.b.c"\napp_password = "p"\n'
+
+    def test_absent(self):
+        assert config.parse(MINIMAL).threads is None
+
+    def test_defaults(self):
+        cfg = config.parse(MINIMAL + self.BLUESKY + '[threads]\naccess_token = "TH..."\n')
+        assert cfg.threads is not None
+        assert cfg.threads.access_token == "TH..."
+        assert cfg.threads.images == "bluesky"
+        assert cfg.threads.topic_tag is True
+        assert cfg.threads.timeout_s == 30.0
+        assert cfg.threads.token_path == config.data_dir() / "threads_token.json"
+
+    def test_values(self):
+        cfg = config.parse(
+            MINIMAL
+            + '[threads]\naccess_token = "T"\nimages = "none"\ntopic_tag = false\n'
+            + 'timeout = "10 s"\ntoken_path = "~/t.json"\n'
+        )
+        assert (cfg.threads.images, cfg.threads.topic_tag, cfg.threads.timeout_s) == (
+            "none",
+            False,
+            10.0,
+        )
+        assert cfg.threads.token_path == Path("~/t.json").expanduser()
+
+    def test_images_from_bluesky_need_a_bluesky_section(self):
+        with pytest.raises(config.ConfigError, match=r"needs a \[bluesky\] section"):
+            config.parse(MINIMAL + '[threads]\naccess_token = "T"\n')
+
+    def test_unknown_image_source(self):
+        with pytest.raises(config.ConfigError, match="images"):
+            config.parse(MINIMAL + '[threads]\naccess_token = "T"\nimages = "imgur"\n')
+
+    def test_missing_token_names_the_key(self):
+        with pytest.raises(config.ConfigError, match=r"\[threads\] is missing access_token"):
+            config.parse(MINIMAL + self.BLUESKY + '[threads]\nimages = "bluesky"\n')
+
+
 class TestRoutesSection:
     def test_can_be_disabled(self):
         assert config.parse(MINIMAL + "[routes]\nenabled = false\n").routes is None

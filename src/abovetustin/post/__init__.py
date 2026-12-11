@@ -26,3 +26,12 @@ class Post:
         closest = self.sighting.closest
         extension = "png" if self.image is None else self.image.extension
         return f"{closest.observed_at:%Y%m%dT%H%M%SZ}_{closest.hex.lstrip('~')}.{extension}"
+
+
+@dataclass(frozen=True, slots=True)
+class HostedImage:
+    """One of a post's images at a public URL, for a network that fetches
+    images rather than taking an upload."""
+
+    url: str
+    alt: str

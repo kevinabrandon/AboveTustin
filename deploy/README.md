@@ -15,7 +15,8 @@ restarts if it fails, and logs to the journal.
   make sure.
 - A config file at `~/.config/abovetustin/config.toml`, copied from
   `config.example.toml`, with the receiver position set and, to post, a
-  `[bluesky]` section holding the handle and an app password. Keep it mode 0600.
+  `[bluesky]` section holding the handle and an app password, and a `[threads]`
+  section with its token to post there as well. Keep it mode 0600.
 
 ## Aircraft database
 

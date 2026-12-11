@@ -31,6 +31,7 @@ from abovetustin.post.template import (
     category_code,
     validate_template,
 )
+from abovetustin.post.threads import IMAGE_SOURCES, ThreadsConfig
 from abovetustin.post.webhook import METHODS, URL_ONLY_VARIABLES, WebhookConfig
 from abovetustin.render.tar1090 import CENTER_MODES, PHOTO_SOURCES, RenderConfig
 from abovetustin.source.aeroapi import DEFAULT_URL as DEFAULT_AEROAPI_URL
@@ -151,8 +152,10 @@ class Config:
     post: PostConfig
     #: Fired for each posted sighting they want; see ``post.webhook``.
     webhooks: tuple[WebhookConfig, ...]
-    #: None when no Bluesky account is configured; the bot then only logs.
+    #: None when no Bluesky account is configured.
     bluesky: BlueskyConfig | None
+    #: None when no Threads account is configured. Without either, the bot only logs.
+    threads: ThreadsConfig | None
 
 
 def load(path: Path = DEFAULT_PATH) -> Config:
@@ -180,6 +183,7 @@ def parse(text: str) -> Config:
     aeroapi = _Section(data, "aeroapi", required=False)
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
+    threads = _Section(data, "threads", required=False)
 
     operator_contact = render.string("operator_contact", "").strip()
     photo_source = render.string("photo_source", "planespotting")
@@ -203,6 +207,12 @@ def parse(text: str) -> Config:
     rules = tuple(_rule(post, i, raw) for i, raw in enumerate(post.tables("rules")))
     webhooks = tuple(_webhook(post, i, raw, rules) for i, raw in enumerate(post.tables("webhooks")))
     has_aeroapi = bool(aeroapi.table) and aeroapi.boolean("enabled", True)
+    threads_images = threads.choice("images", IMAGE_SOURCES, "bluesky")
+    if threads.table and threads_images == "bluesky" and not bluesky.table:
+        raise ConfigError(
+            '[threads] images = "bluesky" takes the images from the Bluesky post, so it needs a '
+            '[bluesky] section; or set images = "none" for text-only posts'
+        )
 
     return Config(
         receiver=(receiver.number("latitude_deg"), receiver.number("longitude_deg")),
@@ -289,6 +299,19 @@ def parse(text: str) -> Config:
                 service=bluesky.string("service", "https://bsky.social"),
             )
             if bluesky.table
+            else None
+        ),
+        threads=(
+            ThreadsConfig(
+                access_token=threads.string("access_token"),
+                token_path=Path(
+                    threads.string("token_path", str(data_dir() / "threads_token.json"))
+                ).expanduser(),
+                images=threads_images,
+                topic_tag=threads.boolean("topic_tag", True),
+                timeout_s=threads.quantity("timeout", "s", "30 s"),
+            )
+            if threads.table
             else None
         ),
     )

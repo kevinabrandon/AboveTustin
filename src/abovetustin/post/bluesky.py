@@ -9,6 +9,11 @@ clients lay the post out before the image arrives. With ``[post] photo``
 set, the aircraft photo is a second image, after the map or before it, and
 the photographer is credited on the links line with the photo's page
 linked.
+
+Every image is uploaded as a blob first, and Bluesky's CDN serves each blob
+at a public URL built from the account's DID and the blob's content hash.
+``post`` returns those URLs, so another network that wants an image by URL
+rather than by upload (Threads) can point at the copy Bluesky already holds.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from abovetustin.post import Post
+from abovetustin.post import HostedImage, Post
 from abovetustin.post.links import Link, tracking_links
 from abovetustin.post.template import PostConfig, compose
 from abovetustin.post.text import summary
@@ -32,6 +37,8 @@ log = logging.getLogger(__name__)
 MAX_LENGTH = 300
 #: Between the links on the last line.
 SEPARATOR = " · "
+#: Where Bluesky's CDN serves an uploaded image, full size, as a JPEG.
+CDN_IMAGE_URL = "https://cdn.bsky.app/img/feed_fullsize/plain/{did}/{cid}@jpeg"
 
 _TOKENS = re.compile(r"\s+|\S+")
 # A word after the #, not all digits: "#2CloseForComfort" is a tag, "#2" is not.
@@ -43,6 +50,15 @@ class BlueskyConfig:
     handle: str
     app_password: str
     service: str = "https://bsky.social"
+
+
+@dataclass(frozen=True, slots=True)
+class Published:
+    """What a post became: the record's AT URI and its images at their
+    public CDN URLs, in the order they appear on the post."""
+
+    uri: str
+    images: tuple[HostedImage, ...] = ()
 
 
 def rich_text(text: str) -> Any:
@@ -79,6 +95,23 @@ def photo_alt(post: Post) -> str:
     return f"Photo of {a.registration or a.ident} by {who}, from planespotters.net"
 
 
+def post_images(
+    post: Post, post_config: PostConfig
+) -> list[tuple[bytes, str, int | None, int | None]]:
+    """The post's images in order, each as (data, alt text, width, height):
+    the map, and the aircraft photo before or after it when the config asks
+    for one and the lookup found one."""
+    photo = post.photo if post_config.photo != "none" else None
+    images: list[tuple[bytes, str, int | None, int | None]] = []
+    if post.image is not None:
+        alt = summary(post.sighting, post_config.tz, airframe=True)
+        images.append((post.image.data, alt, post.image.width_px, post.image.height_px))
+    if photo is not None:
+        entry = (photo.data, photo_alt(post), photo.width_px, photo.height_px)
+        images.insert(0 if post_config.photo == "before" else len(images), entry)
+    return images
+
+
 def add_footer(builder: Any, links: Sequence[Link]) -> Any:
     """Append the links to ``builder`` as a last line of link facets."""
     for i, link in enumerate(links):
@@ -98,18 +131,20 @@ class BlueskyPoster:
         self.post_config = post_config
         self._client_factory = client_factory or _default_client
         self._client: Any = None
+        self.did: str | None = None
 
     def login(self) -> str:
         """Authenticate; returns the account's DID. Raises on bad credentials."""
         self._client = self._client_factory(self.config.service)
         profile = self._client.login(self.config.handle, self.config.app_password)
-        did = getattr(profile, "did", None) or self.config.handle
+        self.did = getattr(profile, "did", None) or self.config.handle
         log.info("logged in to Bluesky as %s", self.config.handle)
-        return did
+        return self.did
 
-    def post(self, post: Post) -> None:
+    def post(self, post: Post) -> Published | None:
+        """Send the post; None when a skip rule held and nothing was sent."""
         if post.skipped_by is not None:
-            return
+            return None
         if self._client is None:
             self.login()
         photo = post.photo if self.post_config.photo != "none" else None
@@ -118,31 +153,29 @@ class BlueskyPoster:
             links.append(credit(photo))
         text = compose(post.sighting, self.post_config, MAX_LENGTH - footer_length(links))
         body = add_footer(rich_text(text), links)
-        images = self._images(post, photo)
-        if len(images) > 1:
-            self._client.send_images(
-                text=body,
-                images=[data for data, _, _ in images],
-                image_alts=[alt for _, alt, _ in images],
-                image_aspect_ratios=[ratio for _, _, ratio in images],
-            )
-        elif images:
-            data, alt, ratio = images[0]
-            self._client.send_image(text=body, image=data, image_alt=alt, image_aspect_ratio=ratio)
-        else:
-            self._client.send_post(body)
-        log.info("posted to Bluesky: %s", body.build_text().replace("\n", " / "))
+        hosted: list[HostedImage] = []
+        embed = None
+        images = post_images(post, self.post_config)
+        if images:
+            from atproto import models
 
-    def _images(self, post: Post, photo: Photo | None) -> list[tuple[bytes, str, Any]]:
-        """The post's images in order, each with its alt text and aspect ratio."""
-        images: list[tuple[bytes, str, Any]] = []
-        if post.image is not None:
-            alt = summary(post.sighting, self.post_config.tz, airframe=True)
-            images.append((post.image.data, alt, _ratio(post.image.width_px, post.image.height_px)))
-        if photo is not None:
-            entry = (photo.data, photo_alt(post), _ratio(photo.width_px, photo.height_px))
-            images.insert(0 if self.post_config.photo == "before" else len(images), entry)
-        return images
+            embedded = []
+            for data, alt, width_px, height_px in images:
+                blob = self._client.upload_blob(data).blob
+                embedded.append(
+                    models.AppBskyEmbedImages.Image(
+                        alt=alt, image=blob, aspect_ratio=_ratio(width_px, height_px)
+                    )
+                )
+                hosted.append(HostedImage(self.image_url(blob.ref.link), alt))
+            embed = models.AppBskyEmbedImages.Main(images=embedded)
+        record = self._client.send_post(body, embed=embed)
+        log.info("posted to Bluesky: %s", body.build_text().replace("\n", " / "))
+        return Published(getattr(record, "uri", ""), tuple(hosted))
+
+    def image_url(self, cid: str) -> str:
+        """Where the CDN serves the blob with this content hash."""
+        return CDN_IMAGE_URL.format(did=self.did, cid=cid)
 
 
 def _ratio(width_px: int | None, height_px: int | None) -> Any:

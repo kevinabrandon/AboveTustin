@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from abovetustin.aircraft import Aircraft
-from abovetustin.post import Post, bluesky
+from abovetustin.post import HostedImage, Post, bluesky
 from abovetustin.post.template import PostConfig, Rule
 from abovetustin.render import MapImage
 from abovetustin.source.photos import Photo
@@ -47,6 +47,7 @@ POST_CONFIG = PostConfig(
     rules=(Rule(tag="#ProbablyLanding", altitude_max_m=762.0),),
     tz=ZoneInfo("America/Los_Angeles"),
 )
+CDN = "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:fake/"
 
 
 class TestRichText:
@@ -66,9 +67,14 @@ class TestRichText:
 
 
 class FakeClient:
+    """Enough of atproto's Client: login, blob upload and send_post. Each
+    uploaded blob gets a made-up CID, so a send_post call is recorded with the
+    bytes behind each embedded image, its alt text and its aspect ratio."""
+
     def __init__(self, service):
         self.service = service
         self.calls = []
+        self.blobs = {}
 
     def login(self, handle, password):
         self.calls.append(("login", handle, password))
@@ -78,21 +84,34 @@ class FakeClient:
 
         return Profile()
 
-    def send_image(self, text, image, image_alt, image_aspect_ratio=None):
-        ratio = (
-            (image_aspect_ratio.width, image_aspect_ratio.height) if image_aspect_ratio else None
-        )
-        self.body = text
-        self.calls.append(("send_image", text.build_text(), image, image_alt, ratio))
+    def upload_blob(self, data):
+        from atproto_client.models.blob_ref import BlobRef, IpldLink
 
-    def send_post(self, text):
-        self.body = text
-        self.calls.append(("send_post", text.build_text()))
+        cid = f"bafkreiblob{len(self.blobs) + 1}"
+        self.blobs[cid] = data
 
-    def send_images(self, text, images, image_alts=None, image_aspect_ratios=None):
-        ratios = [None if r is None else (r.width, r.height) for r in image_aspect_ratios or []]
+        class Response:
+            blob = BlobRef(mime_type="image/jpeg", size=len(data), ref=IpldLink(link=cid))
+
+        return Response()
+
+    def send_post(self, text, embed=None):
         self.body = text
-        self.calls.append(("send_images", text.build_text(), images, image_alts, ratios))
+        images = []
+        for image in embed.images if embed is not None else []:
+            ratio = (
+                (image.aspect_ratio.width, image.aspect_ratio.height)
+                if image.aspect_ratio
+                else None
+            )
+            images.append((self.blobs[image.image.ref.link], image.alt, ratio))
+        self.calls.append(("send_post", text.build_text(), images))
+
+        class Record:
+            uri = "at://did:plc:fake/app.bsky.feed.post/3k"
+            cid = "bafyreipost"
+
+        return Record()
 
 
 def links_in(body):
@@ -120,19 +139,23 @@ def make_poster(post_config=POST_CONFIG):
 def test_login_uses_handle_and_app_password():
     poster, clients = make_poster()
     assert poster.login() == "did:plc:fake"
+    assert poster.did == "did:plc:fake"
     assert clients[0].service == "https://bsky.social"
     assert clients[0].calls == [("login", "above.example.com", "xxxx-xxxx")]
 
 
 def test_post_with_image_attaches_it_with_summary_alt_text():
     poster, clients = make_poster()
-    poster.post(Post(SIGHTING, IMAGE))
-    kind, text, image, alt, ratio = clients[0].calls[-1]
-    assert kind == "send_image"
-    assert ratio == (1280, 720)
+    published = poster.post(Post(SIGHTING, IMAGE))
+    kind, text, images = clients[0].calls[-1]
+    assert kind == "send_post"
     assert text == "SKW4530: 0.2 mi away at 1600 ft, 20:02:31 #ProbablyLanding #ADSB"
+    [(image, alt, ratio)] = images
     assert image == b"\x89PNG"
+    assert ratio == (1280, 720)
     assert alt.startswith("SKW4530, hex A1B2C3: 0.2 mi away at 1,600 ft, 59.7° above the horizon")
+    assert published.uri == "at://did:plc:fake/app.bsky.feed.post/3k"
+    assert published.images == (HostedImage(CDN + "bafkreiblob1@jpeg", alt),)
 
 
 def test_links_go_on_their_own_line_as_link_facets():
@@ -174,11 +197,11 @@ def test_no_links_for_an_anonymous_aircraft_and_no_blank_line():
 
 def test_photo_follows_the_map_with_the_photographer_credited():
     poster, clients = make_poster(replace(POST_CONFIG, photo="after", links=("adsb.fi",)))
-    poster.post(Post(SIGHTING, IMAGE, PHOTO))
-    kind, text, images, alts, ratios = clients[0].calls[-1]
-    assert kind == "send_images"
-    assert images == [b"\x89PNG", b"\xff\xd8photo"]
-    assert ratios == [(1280, 720), (420, 280)]
+    published = poster.post(Post(SIGHTING, IMAGE, PHOTO))
+    kind, text, images = clients[0].calls[-1]
+    assert [data for data, _, _ in images] == [b"\x89PNG", b"\xff\xd8photo"]
+    assert [ratio for _, _, ratio in images] == [(1280, 720), (420, 280)]
+    alts = [alt for _, alt, _ in images]
     assert alts[0].startswith("SKW4530, hex A1B2C3: 0.2 mi away")
     assert alts[1] == "Photo of SKW4530 by Ruoyang Yan, from planespotters.net"
     assert text.endswith("\nadsb.fi · photo: Ruoyang Yan")
@@ -186,22 +209,28 @@ def test_photo_follows_the_map_with_the_photographer_credited():
         "https://www.planespotters.net/photo/1/x",
         "photo: Ruoyang Yan",
     )
+    assert [image.url for image in published.images] == [
+        CDN + "bafkreiblob1@jpeg",
+        CDN + "bafkreiblob2@jpeg",
+    ]
+    assert [image.alt for image in published.images] == alts
 
 
 def test_photo_before_the_map_or_alone_without_one():
     poster, clients = make_poster(replace(POST_CONFIG, photo="before"))
     poster.post(Post(SIGHTING, IMAGE, PHOTO))
-    assert clients[0].calls[-1][2] == [b"\xff\xd8photo", b"\x89PNG"]
+    assert [d for d, _, _ in clients[0].calls[-1][2]] == [b"\xff\xd8photo", b"\x89PNG"]
     poster.post(Post(SIGHTING, photo=PHOTO))
-    kind, text, image, alt, ratio = clients[0].calls[-1]
-    assert (kind, image, ratio) == ("send_image", b"\xff\xd8photo", (420, 280))
+    kind, text, images = clients[0].calls[-1]
+    [(image, alt, ratio)] = images
+    assert (image, ratio) == (b"\xff\xd8photo", (420, 280))
     assert text.endswith("\nphoto: Ruoyang Yan")
 
 
 def test_photo_left_out_unless_asked_for():
     poster, clients = make_poster(POST_CONFIG)
     poster.post(Post(SIGHTING, IMAGE, PHOTO))
-    assert clients[0].calls[-1][0] == "send_image" and clients[0].calls[-1][2] == b"\x89PNG"
+    assert [d for d, _, _ in clients[0].calls[-1][2]] == [b"\x89PNG"]
     assert "photo:" not in clients[0].body.build_text()
 
 
@@ -209,9 +238,9 @@ def test_photo_without_a_size_or_a_name():
     poster, clients = make_poster(replace(POST_CONFIG, photo="after"))
     bare = replace(PHOTO, width_px=None, height_px=None, photographer="")
     poster.post(Post(SIGHTING, IMAGE, bare))
-    kind, text, images, alts, ratios = clients[0].calls[-1]
-    assert ratios == [(1280, 720), None]
-    assert alts[1] == "Photo of SKW4530 by an unnamed photographer, from planespotters.net"
+    kind, text, images = clients[0].calls[-1]
+    assert [ratio for _, _, ratio in images] == [(1280, 720), None]
+    assert images[1][1] == "Photo of SKW4530 by an unnamed photographer, from planespotters.net"
     assert text.endswith("\nphoto: planespotters.net")
     poster.post(Post(SIGHTING, IMAGE, replace(bare, link="")))
     assert "\n" not in clients[0].body.build_text()
@@ -219,14 +248,15 @@ def test_photo_without_a_size_or_a_name():
 
 def test_skipped_post_is_not_sent():
     poster, clients = make_poster()
-    poster.post(Post(SIGHTING, skipped_by="post.rules[0]"))
+    assert poster.post(Post(SIGHTING, skipped_by="post.rules[0]")) is None
     assert clients == []
 
 
 def test_post_without_image_is_text_only_and_logs_in_once():
     poster, clients = make_poster()
-    poster.post(Post(SIGHTING))
+    published = poster.post(Post(SIGHTING))
     poster.post(Post(replace(SIGHTING, samples=1)))
-    kinds = [c[0] for c in clients[0].calls]
-    assert kinds == ["login", "send_post", "send_post"]
+    assert [c[0] for c in clients[0].calls] == ["login", "send_post", "send_post"]
+    assert clients[0].calls[1][2] == []
+    assert published.images == ()
     assert len(clients) == 1
