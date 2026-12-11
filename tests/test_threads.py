@@ -190,6 +190,24 @@ def test_images_none_posts_text_whatever_it_is_given(tmp_path):
     assert fake.posts()[0]["media_type"] == "TEXT"
 
 
+def test_fixed_topic_tag_goes_on_every_post(tmp_path):
+    poster, fake, _, _ = make_poster(tmp_path, topic_tag="planespotting")
+    poster.post(Post(SIGHTING))
+    assert fake.posts()[0]["topic_tag"] == "planespotting"
+    plain = replace(POST_CONFIG, hashtags=(), rules=())
+    poster, fake, _, _ = make_poster(tmp_path, plain, topic_tag="planespotting")
+    poster.post(Post(SIGHTING), [MAP, PICTURE])
+    assert fake.posts()[-1]["topic_tag"] == "planespotting"
+
+
+def test_only_tagged_leaves_out_posts_without_the_tag(tmp_path):
+    poster, fake, _, _ = make_poster(tmp_path, only_tagged=frozenset({"#Never"}))
+    assert poster.post(Post(SIGHTING), [MAP]) is None
+    assert fake.calls == []
+    poster, fake, _, _ = make_poster(tmp_path, only_tagged=frozenset({"#ProbablyLanding"}))
+    assert poster.post(Post(SIGHTING), [MAP]) == "post-c1"
+
+
 def test_topic_tag_can_be_turned_off_and_is_absent_without_a_tag(tmp_path):
     poster, fake, _, _ = make_poster(tmp_path, topic_tag=False)
     poster.post(Post(SIGHTING))

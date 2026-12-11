@@ -309,9 +309,100 @@ class TestThreadsSection:
         with pytest.raises(config.ConfigError, match="images"):
             config.parse(MINIMAL + '[threads]\naccess_token = "T"\nimages = "imgur"\n')
 
+    def test_topic_tag_fixed_or_switched_off(self):
+        base = MINIMAL + '[threads]\naccess_token = "T"\nimages = "none"\n'
+        assert config.parse(base + 'topic_tag = "#planespotting"\n').threads.topic_tag == (
+            "planespotting"
+        )
+        assert config.parse(base + "topic_tag = false\n").threads.topic_tag is False
+        for bad in ("topic_tag = 3", 'topic_tag = ""', 'topic_tag = "two words"'):
+            with pytest.raises(config.ConfigError, match=r"\[threads\] topic_tag is a tag name"):
+                config.parse(base + bad + "\n")
+
     def test_missing_token_names_the_key(self):
         with pytest.raises(config.ConfigError, match=r"\[threads\] is missing access_token"):
             config.parse(MINIMAL + self.BLUESKY + '[threads]\nimages = "bluesky"\n')
+
+
+class TestAccountOverrides:
+    POST = (
+        '[post]\ntemplate = "${flight} ${alt_ft}"\nhashtags = ["#ADSB"]\n'
+        '[[post.rules]]\ntag = "#Low"\naltitude_max = "1000 ft"\n'
+        '[[post.rules]]\nskip = true\naltitude_min = "40000 ft"\n'
+    )
+    BLUESKY = '[bluesky]\nhandle = "a.b.c"\napp_password = "p"\n'
+    THREADS = '[threads]\naccess_token = "T"\n'
+
+    def test_without_overrides_both_accounts_post_the_shared_text(self):
+        cfg = config.parse(MINIMAL + self.POST + self.BLUESKY + self.THREADS)
+        assert cfg.bluesky_post == cfg.post and cfg.threads_post == cfg.post
+        assert cfg.bluesky.only_tagged == frozenset() and cfg.threads.only_tagged == frozenset()
+
+    def test_threads_template_and_hashtags_replace_the_shared_ones(self):
+        cfg = config.parse(
+            MINIMAL
+            + self.POST
+            + self.BLUESKY
+            + self.THREADS
+            + 'template = "${flight} is ${dist_mi} mi away"\nhashtags = []\n'
+        )
+        assert cfg.bluesky_post == cfg.post
+        assert cfg.threads_post.template == "${flight} is ${dist_mi} mi away"
+        assert cfg.threads_post.hashtags == ()
+        assert cfg.threads_post.rules == cfg.post.rules  # inherited
+        assert cfg.threads_post.links == cfg.post.links
+
+    def test_own_rules_replace_the_shared_ones_and_cannot_skip(self):
+        cfg = config.parse(
+            MINIMAL
+            + self.POST
+            + self.BLUESKY
+            + self.THREADS
+            + '[[threads.rules]]\ntag = "#Chopper"\ncategory = ["helicopter"]\n'
+        )
+        assert [r.tag for r in cfg.threads_post.rules] == ["#Chopper"]
+        assert [r.tag for r in cfg.post.rules] == ["#Low", None]
+        with pytest.raises(config.ConfigError, match=r"\[\[threads.rules\]\] cannot skip"):
+            config.parse(
+                MINIMAL
+                + self.POST
+                + self.BLUESKY
+                + self.THREADS
+                + '[[threads.rules]]\nskip = true\naltitude_min = "1 ft"\n'
+            )
+        with pytest.raises(config.ConfigError, match=r"\[threads.rules\[0\]\] unknown key"):
+            config.parse(
+                MINIMAL + self.POST + self.BLUESKY + self.THREADS + "[[threads.rules]]\nbogus = 1\n"
+            )
+
+    def test_bad_template_is_named(self):
+        with pytest.raises(
+            config.ConfigError, match=r"\[bluesky\] template: unknown template variable"
+        ):
+            config.parse(MINIMAL + self.BLUESKY + 'template = "${nope}"\n')
+
+    def test_only_tagged_is_checked_against_the_rules_that_apply(self):
+        cfg = config.parse(
+            MINIMAL + self.POST + self.BLUESKY + 'only_tagged = ["#Low"]\n' + self.THREADS
+        )
+        assert cfg.bluesky.only_tagged == frozenset({"#Low"})
+        with pytest.raises(
+            config.ConfigError, match=r"#Nope is not the tag of any \[\[post.rules\]\]"
+        ):
+            config.parse(MINIMAL + self.POST + self.BLUESKY + 'only_tagged = ["#Nope"]\n')
+        with pytest.raises(
+            config.ConfigError, match=r"#Low is not the tag of any \[\[threads.rules\]\]"
+        ):
+            config.parse(
+                MINIMAL
+                + self.POST
+                + self.BLUESKY
+                + self.THREADS
+                + 'only_tagged = ["#Low"]\n'
+                + '[[threads.rules]]\ntag = "#Chopper"\ncategory = ["helicopter"]\n'
+            )
+        with pytest.raises(config.ConfigError, match="only_tagged must list at least one tag"):
+            config.parse(MINIMAL + self.POST + self.BLUESKY + "only_tagged = []\n")
 
 
 class TestRoutesSection:

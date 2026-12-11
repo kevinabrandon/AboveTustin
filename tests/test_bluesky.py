@@ -246,6 +246,24 @@ def test_photo_without_a_size_or_a_name():
     assert "\n" not in clients[0].body.build_text()
 
 
+def test_only_tagged_leaves_out_posts_without_the_tag():
+    clients = []
+
+    def factory(service):
+        client = FakeClient(service)
+        clients.append(client)
+        return client
+
+    config = bluesky.BlueskyConfig("a.b", "p", only_tagged=frozenset({"#Never"}))
+    poster = bluesky.BlueskyPoster(config, POST_CONFIG, client_factory=factory)
+    assert poster.post(Post(SIGHTING, IMAGE)) is None
+    assert clients == []
+    config = bluesky.BlueskyConfig("a.b", "p", only_tagged=frozenset({"#ProbablyLanding"}))
+    poster = bluesky.BlueskyPoster(config, POST_CONFIG, client_factory=factory)
+    assert poster.post(Post(SIGHTING, IMAGE)) is not None
+    assert clients[0].calls[-1][0] == "send_post"
+
+
 def test_skipped_post_is_not_sent():
     poster, clients = make_poster()
     assert poster.post(Post(SIGHTING, skipped_by="post.rules[0]")) is None
