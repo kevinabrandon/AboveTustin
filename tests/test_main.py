@@ -525,6 +525,46 @@ class TestCli:
             "TEST001 0.5 mi #ADSB\n    [20 chars, image: 20260101T000000Z_a1b2c3.png]"
         )
 
+    def test_compose_shows_the_threads_text_when_it_differs(self, tmp_path, capsys):
+        from abovetustin.post import Post
+        from abovetustin.post.jsonl import JsonlLog
+        from abovetustin.tracker import Sighting
+
+        log_path = tmp_path / "s.jsonl"
+        JsonlLog(log_path).post(Post(Sighting(aircraft(800.0, 0), T0, T0, 3), IMAGE))
+        cfg = tmp_path / "c.toml"
+        shared = (
+            self.MINIMAL
+            + f'[log]\npath = "{log_path}"\n'
+            + '[post]\ntemplate = "${flight} ${dist_mi} mi"\nhashtags = ["#ADSB"]\n'
+            + 'links = ["adsb.fi"]\n'
+            + '[[post.rules]]\ntag = "#Low"\naltitude_max = "2000 ft"\n'
+            + '[[post.rules]]\ntag = "#High"\naltitude_min = "30000 ft"\n'
+            + '[bluesky]\nhandle = "a.b"\napp_password = "p"\nonly_tagged = ["#High"]\n'
+            + self.THREADS
+        )
+        cfg.write_text(shared)
+        assert main.main(["compose", "--config", str(cfg)]) == 0
+        out = capsys.readouterr().out
+        assert "threads:" not in out  # same text on both, shown once
+        cfg.write_text(
+            shared + 'template = "${flight} overhead"\nhashtags = []\ntopic_tag = "planespotting"\n'
+            'only_tagged = ["#Low"]\n'
+        )
+        assert main.main(["compose", "--config", str(cfg)]) == 0
+        out = capsys.readouterr().out
+        # The shared rules still apply to Threads (only the template and hashtags
+        # were replaced), so #Low is appended there too.
+        assert out == (
+            "TEST001 0.5 mi #Low #ADSB\n"
+            "    [25 chars, image: 20260101T000000Z_a1b2c3.png, adsb.fi: "
+            "https://globe.adsb.fi/?icao=a1b2c3&showTrace=2026-01-01, "
+            "not posted to Bluesky: no tag in only_tagged]\n"
+            "    threads: TEST001 overhead #Low\n"
+            "    adsb.fi: https://globe.adsb.fi/?icao=a1b2c3&showTrace=2026-01-01\n"
+            "    [86 chars, topic: planespotting]\n"
+        )
+
     def test_compose_shows_the_links(self, tmp_path, capsys):
         from abovetustin.post import Post
         from abovetustin.post.jsonl import JsonlLog

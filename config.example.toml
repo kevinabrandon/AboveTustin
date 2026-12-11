@@ -348,11 +348,23 @@ append = "${seen_ordinal} sighting."
 # route_known = true
 # template = "${flight} ${route} ${type} ${alt_ft}ft ${heading}"
 
+# The accounts. Each posts the [post] text above unless its own section gives
+# a template, hashtags or [[rules]] of its own, which then replace the shared
+# one for that account alone (rules all together: an account with its own
+# rules uses none of the shared ones). Skip rules stay in [[post.rules]], so a
+# sighting is posted everywhere or nowhere; only_tagged narrows an account to
+# the sightings that matched rules with those tags, for a network where every
+# post costs something or where only the unusual ones belong.
+
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.
 # Without this section, or a [threads] one, the bot only logs and renders.
 # handle = "yourbot.bsky.social"
 # app_password = "xxxx-xxxx-xxxx-xxxx"
+# template = "..."
+# hashtags = ["#ADSB"]
+# only_tagged = ["#Helicopter", "#Military"]
+# [[bluesky.rules]]
 
 # [threads]
 # Post to Threads as well, the same text and images. Threads takes no uploads:
@@ -371,8 +383,14 @@ append = "${seen_ordinal} sighting."
 # only the first. Change it here to start over from a new one.
 # access_token = "THAA..."
 # images = "bluesky"
-# Hashtags are plain text on Threads, which has one topic tag per post instead:
-# the first rule tag the post earned is sent as that tag.
-# topic_tag = true
+# Hashtags are plain text on Threads, which has one topic tag per post instead,
+# the way into a topic's feed. A tag name here puts every post under that
+# topic; true sends the first rule tag the post earned; false sends none.
+# topic_tag = "planespotting"
+# Threads allows 500 characters, so there is room for a fuller sentence, and
+# the hashtags that help on Bluesky are only clutter here.
+# template = "${desc} ${registration} (${operator}) passed ${dist_mi} mi away at ${alt_ft} ft, heading ${heading} at ${time}."
+# hashtags = []
+# only_tagged = ["#Helicopter"]
 # token_path = "~/.local/share/abovetustin/threads_token.json"
 # timeout = "30 s"

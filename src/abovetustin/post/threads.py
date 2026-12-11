@@ -10,7 +10,7 @@ is why Threads posts after Bluesky. With ``images = "none"`` the post is
 text only.
 
 Hashtags stay plain text on Threads, which has one topic tag per post
-instead; the first rule tag the post earned is sent as that tag.
+instead: a fixed one from the config, or the first rule tag the post earned.
 
 Publishing is two steps: create a media container (one per image and one
 more for the carousel when there are several), wait until Threads has
@@ -35,7 +35,7 @@ from urllib.request import Request, urlopen
 
 from abovetustin import __version__
 from abovetustin.post import HostedImage, Post
-from abovetustin.post.bluesky import credit
+from abovetustin.post.bluesky import credit, tagged_for
 from abovetustin.post.links import Link, tracking_links
 from abovetustin.post.template import PostConfig, compose, matched_tags
 
@@ -73,9 +73,12 @@ class ThreadsConfig:
     token_path: Path
     #: "bluesky": the post's images are the copies the Bluesky post uploaded; "none": text only.
     images: str = "bluesky"
-    #: Send the first rule tag as the post's topic tag.
-    topic_tag: bool = True
+    #: The post's topic tag: a tag name for the same one on every post, True
+    #: for the first rule tag the post earned, False for none.
+    topic_tag: str | bool = True
     timeout_s: float = 30.0
+    #: Post only sightings that matched a rule with one of these tags; empty means all.
+    only_tagged: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,14 +212,18 @@ class ThreadsPoster:
 
     def post(self, post: Post, images: Sequence[HostedImage] = ()) -> str | None:
         """Publish the sighting with these images; returns the Threads post
-        id, or None when a skip rule held and nothing was sent."""
+        id, or None when a skip rule held, or the post has none of the tags
+        this account is limited to, and nothing was sent."""
         if post.skipped_by is not None:
+            return None
+        if not tagged_for(post, self.post_config, self.config.only_tagged):
+            log.debug("not posted to Threads: no tag in %s", sorted(self.config.only_tagged))
             return None
         if self.user_id is None:
             self.login()
         self._refresh_if_due()
         text = compose_text(post, self.post_config)
-        tag = topic_tag(post, self.post_config, text) if self.config.topic_tag else None
+        tag = self.topic_tag_for(post, text)
         if self.config.images == "none":
             images = ()
         container = self._container(text, images, tag)
@@ -224,6 +231,14 @@ class ThreadsPoster:
         published = self._post(f"{self.user_id}/threads_publish", creation_id=container)
         log.info("posted to Threads: %s", text.replace("\n", " / "))
         return str(published["id"])
+
+    def topic_tag_for(self, post: Post, text: str) -> str | None:
+        """The topic tag the config asks for: its fixed one, the first rule
+        tag in the text, or none."""
+        setting = self.config.topic_tag
+        if isinstance(setting, str):
+            return setting
+        return topic_tag(post, self.post_config, text) if setting else None
 
     def _container(self, text: str, images: Sequence[HostedImage], tag: str | None) -> str:
         """Create the media container for the post and return its id: text

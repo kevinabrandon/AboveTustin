@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import time
 from pathlib import Path
 from string import Template
@@ -156,6 +156,10 @@ class Config:
     bluesky: BlueskyConfig | None
     #: None when no Threads account is configured. Without either, the bot only logs.
     threads: ThreadsConfig | None
+    #: What each account posts: ``post`` with that section's own template,
+    #: hashtags or rules in place of the shared ones, where it gives any.
+    bluesky_post: PostConfig
+    threads_post: PostConfig
 
 
 def load(path: Path = DEFAULT_PATH) -> Config:
@@ -213,6 +217,17 @@ def parse(text: str) -> Config:
             '[threads] images = "bluesky" takes the images from the Bluesky post, so it needs a '
             '[bluesky] section; or set images = "none" for text-only posts'
         )
+
+    post_config = PostConfig(
+        template=post.template("template", DEFAULT_TEMPLATE),
+        hashtags=tuple(post.strings("hashtags", [])),
+        rules=rules,
+        tz=post.timezone("timezone"),
+        links=_links(post),
+        photo=photo_placement,
+    )
+    bluesky_post, bluesky_only = _network_post(bluesky, post_config)
+    threads_post, threads_only = _network_post(threads, post_config)
 
     return Config(
         receiver=(receiver.number("latitude_deg"), receiver.number("longitude_deg")),
@@ -283,20 +298,14 @@ def parse(text: str) -> Config:
             if photo_placement != "none" or panel_photo
             else None
         ),
-        post=PostConfig(
-            template=post.template("template", DEFAULT_TEMPLATE),
-            hashtags=tuple(post.strings("hashtags", [])),
-            rules=rules,
-            tz=post.timezone("timezone"),
-            links=_links(post),
-            photo=photo_placement,
-        ),
+        post=post_config,
         webhooks=webhooks,
         bluesky=(
             BlueskyConfig(
                 handle=bluesky.string("handle"),
                 app_password=bluesky.string("app_password"),
                 service=bluesky.string("service", "https://bsky.social"),
+                only_tagged=bluesky_only,
             )
             if bluesky.table
             else None
@@ -308,13 +317,74 @@ def parse(text: str) -> Config:
                     threads.string("token_path", str(data_dir() / "threads_token.json"))
                 ).expanduser(),
                 images=threads_images,
-                topic_tag=threads.boolean("topic_tag", True),
+                topic_tag=_topic_tag(threads),
                 timeout_s=threads.quantity("timeout", "s", "30 s"),
+                only_tagged=threads_only,
             )
             if threads.table
             else None
         ),
+        bluesky_post=bluesky_post,
+        threads_post=threads_post,
     )
+
+
+def _topic_tag(threads: _Section) -> str | bool:
+    """``[threads] topic_tag``: a tag name for the same tag on every post,
+    true for the first rule tag the post earned (the default), false for none."""
+    value = threads.table.get("topic_tag", True)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        tag = value.strip().lstrip("#")
+        if tag and " " not in tag:
+            return tag
+    raise ConfigError(
+        "[threads] topic_tag is a tag name (one word, with or without the #), true for the "
+        "first rule tag, or false"
+    )
+
+
+def _network_post(section: _Section, base: PostConfig) -> tuple[PostConfig, frozenset[str]]:
+    """An account section's own ``template``, ``hashtags`` and ``[[rules]]``
+    laid over the shared ``[post]``, each replacing the shared one only when
+    given, and its ``only_tagged`` filter, checked against the rules that
+    apply to it. Skip rules stay in ``[post]``: a sighting is posted
+    everywhere or nowhere."""
+    if not section.table:
+        return base, frozenset()
+    fields: dict[str, Any] = {}
+    if "template" in section.table:
+        fields["template"] = section.template("template")
+    if "hashtags" in section.table:
+        fields["hashtags"] = tuple(section.strings("hashtags"))
+    if "rules" in section.table:
+        own = [
+            _rule(section, i, raw, name=f"{section.name}.rules[{i}]")
+            for i, raw in enumerate(section.tables("rules"))
+        ]
+        if any(rule.skip for rule in own):
+            raise ConfigError(
+                f"[[{section.name}.rules]] cannot skip: skip rules go in [[post.rules]], so a "
+                "sighting is posted everywhere or nowhere"
+            )
+        fields["rules"] = tuple(own)
+    config = replace(base, **fields) if fields else base
+    only_tagged: frozenset[str] = frozenset()
+    if "only_tagged" in section.table:
+        tags = section.strings("only_tagged")
+        known = {rule.tag for rule in config.rules if rule.tag}
+        where = f"[[{section.name}.rules]]" if "rules" in section.table else "[[post.rules]]"
+        if not tags:
+            raise ConfigError(f"[{section.name}] only_tagged must list at least one tag")
+        bad = [t for t in tags if not t.startswith("#") or t not in known]
+        if bad:
+            raise ConfigError(
+                f"[{section.name}] only_tagged: {', '.join(bad)} is not the tag of any "
+                f"{where} entry"
+            )
+        only_tagged = frozenset(tags)
+    return config, only_tagged
 
 
 def _routes(routes: _Section, has_aeroapi: bool) -> RouteConfig | None:

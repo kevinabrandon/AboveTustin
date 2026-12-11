@@ -13,6 +13,8 @@ from pathlib import Path
 
 from abovetustin import config as config_module
 from abovetustin.post import HostedImage, Post
+from abovetustin.post import bluesky as bluesky_module
+from abovetustin.post import threads as threads_module
 from abovetustin.post.bluesky import MAX_LENGTH, BlueskyPoster, footer_length
 from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
@@ -178,14 +180,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         bluesky = threads = None
         accounts = []
         if cfg.bluesky is not None:
-            bluesky = BlueskyPoster(cfg.bluesky, cfg.post)
+            bluesky = BlueskyPoster(cfg.bluesky, cfg.bluesky_post)
             try:
                 bluesky.login()
             except Exception as exc:
                 parser.exit(2, f"error: Bluesky login as {cfg.bluesky.handle} failed: {exc}\n")
             accounts.append(f"Bluesky as {cfg.bluesky.handle}")
         if cfg.threads is not None:
-            threads = ThreadsPoster(cfg.threads, cfg.post)
+            threads = ThreadsPoster(cfg.threads, cfg.threads_post)
             try:
                 username = threads.login()
             except Exception as exc:
@@ -322,13 +324,13 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
         log.info("accounts: none configured; run would need --dry-run")
     if cfg.bluesky is not None:
         try:
-            BlueskyPoster(cfg.bluesky, cfg.post).login()
+            BlueskyPoster(cfg.bluesky, cfg.bluesky_post).login()
         except Exception as exc:
             log.error("bluesky: login as %s failed: %s", cfg.bluesky.handle, exc)
             return 1
     if cfg.threads is not None:
         try:
-            ThreadsPoster(cfg.threads, cfg.post).login()
+            ThreadsPoster(cfg.threads, cfg.threads_post).login()
         except Exception as exc:
             log.error("threads: the token was not accepted: %s", exc)
             return 1
@@ -374,18 +376,35 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
 
 def _compose(cfg: config_module.Config, last: int) -> int:
     """Print what the last few logged sightings would post as, for tuning
-    the template and rules without posting."""
+    the template and rules without posting: the Bluesky text (the shared
+    [post] without an account configured), then the Threads text when that
+    account has its own."""
     if not cfg.log_path.exists():
         print(f"no sighting log at {cfg.log_path}", file=sys.stderr)
         return 1
     records = list(read(cfg.log_path))[-last:]
     for sighting, image_name in records:
-        links = tracking_links(sighting, cfg.post.links)
-        text = compose(sighting, cfg.post, MAX_LENGTH - footer_length(links))
+        post = Post(sighting)
+        links = tracking_links(sighting, cfg.bluesky_post.links)
+        text = compose(sighting, cfg.bluesky_post, MAX_LENGTH - footer_length(links))
         reason = skipped_by(sighting, cfg.post)
         note = "" if reason is None else f", not posted: matches {reason}"
+        if reason is None and cfg.bluesky is not None:
+            if not bluesky_module.tagged_for(post, cfg.bluesky_post, cfg.bluesky.only_tagged):
+                note = ", not posted to Bluesky: no tag in only_tagged"
         linked = "".join(f", {link.label}: {link.url}" for link in links)
         print(f"{text}\n    [{len(text)} chars, image: {image_name or 'none'}{linked}{note}]")
+        if cfg.threads is not None and cfg.threads_post != cfg.bluesky_post:
+            poster = ThreadsPoster(cfg.threads, cfg.threads_post)
+            text = threads_module.compose_text(post, cfg.threads_post)
+            tag = poster.topic_tag_for(post, text)
+            note = ""
+            if reason is None and not bluesky_module.tagged_for(
+                post, cfg.threads_post, cfg.threads.only_tagged
+            ):
+                note = ", not posted to Threads: no tag in only_tagged"
+            shown = text.replace("\n", "\n    ")
+            print(f"    threads: {shown}\n    [{len(text)} chars, topic: {tag or 'none'}{note}]")
     return 0
 
 

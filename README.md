@@ -91,6 +91,9 @@ on the receiver itself, on the aircraft at its closest approach, or fitted to th
 whole track, with an optional receiver marker and distance rings. See
 `config.example.toml`.
 
+Each account can have a template, hashtags and rules of its own in place of the
+shared ones, and can be limited to sightings with certain tags.
+
 Besides Bluesky and Threads, a sighting can be sent to any HTTP endpoint through
 **webhooks**, each with its own template and rules, for a display or a database
 of your own.
