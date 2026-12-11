@@ -59,10 +59,20 @@ REFRESH_WHEN_LEFT = timedelta(days=14)
 REFRESH_WHEN_USED = timedelta(days=2)
 #: After a failed refresh, wait this long before trying again.
 REFRESH_RETRY = timedelta(hours=12)
+#: Meta's "action is blocked" subcode: the account may not do that for a
+#: while. Seen on 2026-12-11 for the topic tag, after 18 tagged posts in a day.
+BLOCKED_SUBCODE = 2207051
+#: After Threads blocks the topic tag, post without one for this long.
+TAG_RETRY = timedelta(hours=6)
 
 
 class ThreadsError(Exception):
-    """Threads refused or could not be reached; the message says why."""
+    """Threads refused or could not be reached; the message says why, and
+    ``subcode`` is Meta's error subcode when the reply carried one."""
+
+    def __init__(self, message: str, subcode: int | None = None) -> None:
+        super().__init__(message)
+        self.subcode = subcode
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +198,7 @@ class ThreadsPoster:
         self._store = TokenStore(config.token_path)
         self._state: TokenState | None = None
         self._retry_refresh_after: datetime | None = None
+        self._retry_tag_after: datetime | None = None
         self.user_id: str | None = None
         self.username: str | None = None
 
@@ -244,6 +255,26 @@ class ThreadsPoster:
             return setting
         return topic_tag(post, self.post_config, text) if setting else None
 
+    def _tagged(self, path: str, tag: str | None, **params: str | None) -> dict:
+        """Create the post's own container, with the topic tag unless Threads
+        has blocked tagging: then the post goes out without one, and the tag
+        rests for TAG_RETRY before it is tried again."""
+        blocked = self._retry_tag_after is not None and self._clock() < self._retry_tag_after
+        if tag is not None and not blocked:
+            try:
+                return self._post(path, topic_tag=tag, **params)
+            except ThreadsError as exc:
+                if exc.subcode != BLOCKED_SUBCODE:
+                    raise
+                self._retry_tag_after = self._clock() + TAG_RETRY
+                log.warning(
+                    "Threads blocked the topic tag %s, posting without one for %d hours: %s",
+                    tag,
+                    TAG_RETRY // timedelta(hours=1),
+                    exc,
+                )
+        return self._post(path, **params)
+
     def _container(self, text: str, images: Sequence[HostedImage], tag: str | None) -> str:
         """Create the media container for the post and return its id: text
         only, one image, or a carousel of one container per image. Threads
@@ -251,16 +282,11 @@ class ThreadsPoster:
         code 100, subcode 4279004), so each item is waited for first."""
         path = f"{self.user_id}/threads"
         if not images:
-            reply = self._post(path, media_type="TEXT", text=text, topic_tag=tag)
+            reply = self._tagged(path, tag, media_type="TEXT", text=text)
         elif len(images) == 1:
             image = images[0]
-            reply = self._post(
-                path,
-                media_type="IMAGE",
-                image_url=image.url,
-                alt_text=image.alt,
-                text=text,
-                topic_tag=tag,
+            reply = self._tagged(
+                path, tag, media_type="IMAGE", image_url=image.url, alt_text=image.alt, text=text
             )
         else:
             children = [
@@ -275,12 +301,12 @@ class ThreadsPoster:
             ]
             for child in children:
                 self._wait_ready(str(child))
-            reply = self._post(
+            reply = self._tagged(
                 path,
+                tag,
                 media_type="CAROUSEL",
                 children=",".join(str(c) for c in children),
                 text=text,
-                topic_tag=tag,
             )
         return str(reply["id"])
 
@@ -359,11 +385,21 @@ def _urllib_transport(method: str, url: str, form: dict[str, str], timeout_s: fl
         with urlopen(request, timeout=timeout_s) as response:
             return json.loads(response.read().decode())
     except HTTPError as exc:
-        raise ThreadsError(describe_error(exc.code, exc.read().decode(errors="replace"))) from None
+        body = exc.read().decode(errors="replace")
+        raise ThreadsError(describe_error(exc.code, body), error_subcode(body)) from None
     except URLError as exc:
         raise ThreadsError(f"cannot reach Threads: {exc.reason}") from None
     except TimeoutError:
         raise ThreadsError(f"Threads did not answer in {timeout_s:.0f} s") from None
+
+
+def error_subcode(body: str) -> int | None:
+    """Meta's error subcode out of an error reply, if it has one."""
+    try:
+        subcode = json.loads(body)["error"]["error_subcode"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return subcode if isinstance(subcode, int) else None
 
 
 def describe_error(status: int, body: str) -> str:
