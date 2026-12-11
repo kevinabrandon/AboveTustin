@@ -71,24 +71,24 @@ def test_example_file_parses():
         None,
     ]
     assert (
-        cfg.post.rules[22].append == "${seen_ordinal} sighting."
-        and cfg.post.rules[22].seen_min == 2
+        cfg.post.rules[23].append == "${seen_ordinal} sighting."
+        and cfg.post.rules[23].seen_min == 2
     )
-    assert (cfg.post.rules[19].seen_min, cfg.post.rules[19].seen_max) == (None, 1)
-    assert (cfg.post.rules[20].seen_min, cfg.post.rules[20].seen_max) == (5, 9)
-    assert (cfg.post.rules[21].seen_min, cfg.post.rules[21].seen_max) == (10, None)
+    assert (cfg.post.rules[20].seen_min, cfg.post.rules[20].seen_max) == (None, 1)
+    assert (cfg.post.rules[21].seen_min, cfg.post.rules[21].seen_max) == (5, 9)
+    assert (cfg.post.rules[22].seen_min, cfg.post.rules[22].seen_max) == (10, None)
     assert cfg.post.rules[11].skip is True and cfg.post.rules[11].military is False
     assert cfg.post.rules[11].altitude_min_m == pytest.approx(7620.0)
     assert cfg.post.rules[12].military is True and cfg.post.rules[12].skip is False
     assert cfg.post.rules[13].categories == frozenset({"A7"})
     assert "reach air" in cfg.post.rules[14].operator_contains
-    assert cfg.post.rules[15].year_max == 1979
-    assert cfg.post.rules[16].interesting is True
-    assert cfg.post.rules[17].desc_known is False and "${type}" in (
-        cfg.post.rules[17].template or ""
-    )
-    assert cfg.post.rules[18].year_known is False and "${year}" not in (
+    assert cfg.post.rules[16].year_max == 1979
+    assert cfg.post.rules[17].interesting is True
+    assert cfg.post.rules[18].desc_known is False and "${type}" in (
         cfg.post.rules[18].template or ""
+    )
+    assert cfg.post.rules[19].year_known is False and "${year}" not in (
+        cfg.post.rules[19].template or ""
     )
     assert cfg.post.rules[7].route_known is True and "${route}" in (
         cfg.post.rules[7].template or ""
