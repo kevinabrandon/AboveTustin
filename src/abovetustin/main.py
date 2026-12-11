@@ -15,6 +15,7 @@ from abovetustin import config as config_module
 from abovetustin.post import HostedImage, Post
 from abovetustin.post import bluesky as bluesky_module
 from abovetustin.post import threads as threads_module
+from abovetustin.post import x as x_module
 from abovetustin.post.bluesky import MAX_LENGTH, BlueskyPoster, footer_length
 from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
@@ -24,6 +25,7 @@ from abovetustin.post.template import compose, skipped_by
 from abovetustin.post.text import summary
 from abovetustin.post.threads import ThreadsPoster
 from abovetustin.post.webhook import WebhookPoster, render_url
+from abovetustin.post.x import XPoster
 from abovetustin.render import MapImage
 from abovetustin.render.tar1090 import RenderError, Tar1090Renderer, browser_problem
 from abovetustin.source import readsb
@@ -170,14 +172,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     sinks: list[Sink] = [seen.post, JsonlLog(cfg.log_path).post, ImageDirectory(cfg.image_dir).post]
     if args.dry_run:
         mode = "dry run, posting nowhere"
-    elif cfg.bluesky is None and cfg.threads is None:
+    elif cfg.bluesky is None and cfg.threads is None and cfg.x is None:
         parser.exit(
             2,
-            "error: no [bluesky] or [threads] section in the config; add one or run with "
+            "error: no [bluesky], [threads] or [x] section in the config; add one or run with "
             "--dry-run\n",
         )
     else:
-        bluesky = threads = None
+        bluesky = threads = x = None
         accounts = []
         if cfg.bluesky is not None:
             bluesky = BlueskyPoster(cfg.bluesky, cfg.bluesky_post)
@@ -193,7 +195,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             except Exception as exc:
                 parser.exit(2, f"error: Threads login failed: {exc}\n")
             accounts.append(f"Threads as {username}")
-        sinks.append(_social(bluesky, threads))
+        if cfg.x is not None:
+            x = XPoster(cfg.x, cfg.x_post)
+            try:
+                username = x.login()
+            except Exception as exc:
+                parser.exit(2, f"error: X login failed: {exc}\n")
+            accounts.append(f"X as @{username}")
+        sinks.append(_social(bluesky, threads, x))
         mode = "posting to " + " and ".join(accounts)
         for webhook in cfg.webhooks:
             sinks.append(WebhookPoster(webhook, cfg.post).post)
@@ -257,10 +266,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _social(bluesky: BlueskyPoster | None, threads: ThreadsPoster | None) -> Sink:
+def _social(
+    bluesky: BlueskyPoster | None, threads: ThreadsPoster | None, x: XPoster | None = None
+) -> Sink:
     """One sink for the social accounts, Bluesky first: Threads fetches its
     images from the copies the Bluesky post uploaded, so it goes second, and
-    posts text only when Bluesky failed or is not configured."""
+    posts text only when Bluesky failed or is not configured. X uploads its
+    own and goes last; one account failing does not stop the others."""
 
     def sink(post: Post) -> None:
         images: Sequence[HostedImage] = ()
@@ -276,7 +288,15 @@ def _social(bluesky: BlueskyPoster | None, threads: ThreadsPoster | None) -> Sin
         if threads is not None:
             if failed and post.skipped_by is None and threads.config.images == "bluesky":
                 log.warning("posting to Threads without images: the Bluesky post failed")
-            threads.post(post, images)
+            try:
+                threads.post(post, images)
+            except Exception:
+                log.exception("Threads post failed")
+        if x is not None:
+            try:
+                x.post(post)
+            except Exception:
+                log.exception("X post failed")
 
     return sink
 
@@ -320,7 +340,7 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
             )
             return 1
         log.info("browser: %s launches", browser)
-    if cfg.bluesky is None and cfg.threads is None:
+    if cfg.bluesky is None and cfg.threads is None and cfg.x is None:
         log.info("accounts: none configured; run would need --dry-run")
     if cfg.bluesky is not None:
         try:
@@ -333,6 +353,12 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
             ThreadsPoster(cfg.threads, cfg.threads_post).login()
         except Exception as exc:
             log.error("threads: the token was not accepted: %s", exc)
+            return 1
+    if cfg.x is not None:
+        try:
+            XPoster(cfg.x, cfg.x_post).login()
+        except Exception as exc:
+            log.error("x: the keys were not accepted: %s", exc)
             return 1
     if cfg.aeroapi is not None:
         try:
@@ -377,8 +403,8 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
 def _compose(cfg: config_module.Config, last: int) -> int:
     """Print what the last few logged sightings would post as, for tuning
     the template and rules without posting: the Bluesky text (the shared
-    [post] without an account configured), then the Threads text when that
-    account has its own."""
+    [post] without an account configured), then the Threads and X texts when
+    they differ from it."""
     if not cfg.log_path.exists():
         print(f"no sighting log at {cfg.log_path}", file=sys.stderr)
         return 1
@@ -405,6 +431,16 @@ def _compose(cfg: config_module.Config, last: int) -> int:
                 note = ", not posted to Threads: no tag in only_tagged"
             shown = text.replace("\n", "\n    ")
             print(f"    threads: {shown}\n    [{len(text)} chars, topic: {tag or 'none'}{note}]")
+        if cfg.x is not None:
+            x_text = x_module.compose_text(post, cfg.x_post, cfg.x.links)
+            note = ""
+            if reason is None and not bluesky_module.tagged_for(
+                post, cfg.x_post, cfg.x.only_tagged
+            ):
+                note = ", not posted to X: no tag in only_tagged"
+            if x_text != text or note:
+                shown = x_text.replace("\n", "\n    ")
+                print(f"    x: {shown}\n    [{len(x_text)} chars{note}]")
     return 0
 
 

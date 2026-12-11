@@ -361,6 +361,31 @@ class TestSocialSink:
         def post(self, post, images=()):
             self.posts.append((post, tuple(images)))
 
+    class X:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.posts = []
+
+        def post(self, post):
+            if self.fail:
+                raise RuntimeError("HTTP 402")
+            self.posts.append(post)
+
+    def test_x_posts_on_its_own_after_the_others(self, caplog):
+        bluesky, threads, x = self.Bluesky(fail=True), self.Threads(), self.X()
+        post = Post(make_sighting(), IMAGE)
+        with caplog.at_level(logging.WARNING):
+            main._social(bluesky, threads, x)(post)
+        assert x.posts == [post]
+        threads.post = lambda post, images=(): 1 / 0
+        x = self.X()
+        main._social(None, threads, x)(post)
+        assert x.posts == [post]
+        assert "Threads post failed" in caplog.text
+        x = self.X(fail=True)
+        main._social(None, None, x)(post)
+        assert "X post failed" in caplog.text
+
     def test_threads_gets_the_bluesky_images(self):
         bluesky, threads = self.Bluesky(), self.Threads()
         post = Post(make_sighting(), IMAGE)
@@ -450,9 +475,13 @@ class TestCli:
         with pytest.raises(SystemExit) as exc:
             main.main(["run", "--config", str(cfg)])
         assert exc.value.code == 2
-        assert "no [bluesky] or [threads] section" in capsys.readouterr().err
+        assert "no [bluesky], [threads] or [x] section" in capsys.readouterr().err
 
     THREADS = '[threads]\naccess_token = "TH"\n'
+    X = (
+        '[x]\napi_key = "K"\napi_key_secret = "KS"\naccess_token = "T"\n'
+        'access_token_secret = "TS"\n'
+    )
 
     def test_live_run_fails_fast_on_a_bad_threads_token(self, tmp_path, capsys, monkeypatch):
         cfg = tmp_path / "c.toml"
@@ -471,6 +500,41 @@ class TestCli:
         err = capsys.readouterr().err
         assert "Threads login failed: HTTP 400: Invalid OAuth access token" in err
         assert "TH" not in err.replace("Threads", "")
+
+    def test_live_run_fails_fast_on_bad_x_keys(self, tmp_path, capsys, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + self.X)
+
+        def refuse(self):
+            from abovetustin.post.x import XError
+
+            raise XError("HTTP 401: Unauthorized")
+
+        monkeypatch.setattr(main.XPoster, "login", refuse)
+        with pytest.raises(SystemExit) as exc:
+            main.main(["run", "--config", str(cfg)])
+        assert exc.value.code == 2
+        err = capsys.readouterr().err
+        assert "X login failed: HTTP 401: Unauthorized" in err
+        assert "KS" not in err and "TS" not in err
+
+    def test_check_reports_the_x_login(self, tmp_path, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + self.X)
+        snap = Snapshot(T0, 0, ())
+        monkeypatch.setattr(main.readsb, "fetch", lambda url, receiver, timeout_s: snap)
+        monkeypatch.setattr(main.XPoster, "login", lambda self: "above_example")
+        with caplog.at_level(logging.INFO):
+            assert main.main(["check", "--config", str(cfg)]) == 0
+        assert not any("bluesky" in r.getMessage() for r in caplog.records)
+
+        def refuse(self):
+            raise RuntimeError("HTTP 401: Unauthorized")
+
+        monkeypatch.setattr(main.XPoster, "login", refuse)
+        with caplog.at_level(logging.ERROR):
+            assert main.main(["check", "--config", str(cfg)]) == 1
+        assert "x: the keys were not accepted: HTTP 401" in caplog.text
 
     def test_check_reports_the_threads_login(self, tmp_path, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"

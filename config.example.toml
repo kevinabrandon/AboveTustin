@@ -358,7 +358,7 @@ append = "${seen_ordinal} sighting."
 
 # [bluesky]
 # Create an app password in Bluesky's settings; never use the account password.
-# Without this section, or a [threads] one, the bot only logs and renders.
+# Without this section, a [threads] or an [x] one, the bot only logs and renders.
 # handle = "yourbot.bsky.social"
 # app_password = "xxxx-xxxx-xxxx-xxxx"
 # template = "..."
@@ -393,4 +393,32 @@ append = "${seen_ordinal} sighting."
 # hashtags = []
 # only_tagged = ["#Helicopter"]
 # token_path = "~/.local/share/abovetustin/threads_token.json"
+# timeout = "30 s"
+
+# [x]
+# Post to X as well: the same text cut to 280 characters, the same images
+# uploaded again with their alt text. X bills the API per request (see
+# docs.x.com/x-api/getting-started/pricing; the Developer Console has the
+# current rates and takes a spending cap). In December 2026 a plain post was
+# $0.015 and a post with a URL $0.20, so the tracking links are left off unless
+# links = true, and with them the photo credit, which is a link, so the aircraft
+# photo too. The alt text is one more request per image, at $0.005; alt_text =
+# false leaves it off. With a bot that posts a hundred times a day, only_tagged
+# is the lever: send X just the sightings worth paying for.
+#
+# At console.x.com create a project and an app, set the app's user
+# authentication to read and write, then on its Keys and tokens page generate
+# the API key and secret and an access token and secret for the posting
+# account (generate the tokens after setting the permission, or they come out
+# read-only). None of the four expire.
+# api_key = "..."
+# api_key_secret = "..."
+# access_token = "..."
+# access_token_secret = "..."
+# links = false
+# alt_text = true
+# only_tagged = ["#Military", "#Helicopter", "#Vintage"]
+# template = "..."
+# hashtags = ["#avgeek"]
+# [[x.rules]]
 # timeout = "30 s"

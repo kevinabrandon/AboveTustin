@@ -8,8 +8,8 @@ approach into Orange County Airport (SNA), tweeting as
 [@AboveTustin](https://twitter.com/abovetustin). It posted tens of thousands of
 times until moving day, when the Pi was one of the last things unplugged. The new
 house isn't under an approach, so it sat in a box while the services it used were
-retired. In 2026 it was rebuilt from the ground up and posts to Bluesky, and to
-Threads.
+retired. In 2026 it was rebuilt from the ground up and posts to Bluesky, to Threads
+and, for the sightings worth paying X's per-post price for, to X.
 
 ## Quick start
 
@@ -22,7 +22,8 @@ You need four things:
 * **[uv](https://docs.astral.sh/uv/)**, which fetches Python 3.12 and the
   dependencies itself on the first run
 * **A Bluesky account** with an app password (and, if you like, a Threads
-  account with an API token; `config.example.toml` says how to get one)
+  account with an API token or an X developer app with its keys;
+  `config.example.toml` says how to get them)
 
 ```sh
 git clone https://github.com/kevinabrandon/AboveTustin && cd AboveTustin
@@ -94,7 +95,7 @@ whole track, with an optional receiver marker and distance rings. See
 Each account can have a template, hashtags and rules of its own in place of the
 shared ones, and can be limited to sightings with certain tags.
 
-Besides Bluesky and Threads, a sighting can be sent to any HTTP endpoint through
+Besides Bluesky, Threads and X, a sighting can be sent to any HTTP endpoint through
 **webhooks**, each with its own template and rules, for a display or a database
 of your own.
 
