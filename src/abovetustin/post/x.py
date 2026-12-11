@@ -25,13 +25,14 @@ from __future__ import annotations
 import json
 import logging
 import secrets
-from base64 import b64encode
+from base64 import b64encode, urlsafe_b64encode
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from abovetustin import __version__
@@ -50,6 +51,13 @@ URL_LENGTH = 23
 MAX_ALT_LENGTH = 1000
 API = "https://api.x.com/2"
 TOKEN_URL = f"{API}/oauth2/token"
+AUTHORIZE_URL = "https://x.com/i/oauth2/authorize"
+#: What the bot needs: read and write posts, read its own user, upload
+#: media, and a refresh token.
+SCOPES = ("tweet.read", "tweet.write", "users.read", "media", "offline.access")
+#: Where the browser lands after the account approves the app; nothing need
+#: listen there, the URL it shows is pasted back.
+DEFAULT_REDIRECT_URI = "http://localhost:8765/callback"
 USER_AGENT = f"abovetustin/{__version__}"
 #: Refresh the access token when it has less than this of its two hours left.
 REFRESH_WHEN_LEFT = timedelta(minutes=10)
@@ -72,7 +80,7 @@ class XConfig:
     client_id: str
     client_secret: str
     #: The posting account's first access token and refresh token, with the
-    #: tweet.read, tweet.write, users.read, media and offline.access scopes.
+    #: SCOPES; from ``abovetustin x-login``. Empty until then.
     access_token: str
     refresh_token: str
     #: Where the current token pair is kept once the first has been refreshed.
@@ -397,3 +405,121 @@ def describe_error(status: int, body: str) -> str:
     if messages:
         return f"HTTP {status}: {'; '.join(messages)}"
     return f"HTTP {status}"
+
+
+# -- Getting the first token pair: Authorization Code with PKCE --------------
+#
+# The Developer Console hands out a token pair for the app's own account, but
+# without the media scope, so an image upload gets a bare 403. The pair the
+# bot needs comes from the browser flow instead: the account approves the app
+# at an authorize URL and lands on the redirect URI with a code, which is
+# traded for the tokens. ``abovetustin x-login`` drives it.
+
+
+@dataclass(frozen=True, slots=True)
+class Login:
+    """A browser authorization in progress: what the code exchange will need."""
+
+    verifier: str
+    state: str
+    redirect_uri: str
+    scopes: tuple[str, ...]
+
+
+def pkce_pair(verifier: str | None = None) -> tuple[str, str]:
+    """A PKCE code verifier and its S256 challenge."""
+    verifier = verifier or secrets.token_urlsafe(64)
+    digest = sha256(verifier.encode("ascii")).digest()
+    return verifier, urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def authorize_url(client_id: str, login: Login, challenge: str) -> str:
+    """Where the account's owner approves the app in a browser."""
+    query = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": login.redirect_uri,
+        "scope": " ".join(login.scopes),
+        "state": login.state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    return f"{AUTHORIZE_URL}?{urlencode(query)}"
+
+
+def code_from_redirect(text: str, state: str) -> str:
+    """The authorization code out of the URL the browser landed on (or the bare
+    code, pasted on its own). Raises XError when X refused or the state is wrong."""
+    text = text.strip()
+    if "?" not in text and "=" not in text:
+        return text
+    params = {k: v[0] for k, v in parse_qs(urlsplit(text).query).items()}
+    if "error" in params:
+        raise XError(
+            f"X refused: {params['error']}: {params.get('error_description', '')}".rstrip(": ")
+        )
+    if params.get("state") != state:
+        raise XError("the state in the URL is not the one this login started with; start over")
+    try:
+        return params["code"]
+    except KeyError:
+        raise XError("no code in the URL; paste the whole address the browser landed on") from None
+
+
+def exchange_code(
+    config: XConfig,
+    login: Login,
+    code: str,
+    transport: Transport | None = None,
+    timeout_s: float = 30.0,
+) -> dict:
+    """Trade the authorization code for the token reply: access_token,
+    refresh_token, expires_in and the scope granted."""
+    headers = {"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"}
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": login.redirect_uri,
+        "code_verifier": login.verifier,
+        "client_id": config.client_id,
+    }
+    if config.client_secret:
+        basic = b64encode(f"{config.client_id}:{config.client_secret}".encode()).decode()
+        headers["Authorization"] = f"Basic {basic}"
+    reply = (transport or _urllib_transport)(
+        "POST", TOKEN_URL, headers, urlencode(form).encode(), timeout_s
+    )
+    if "access_token" not in reply or "refresh_token" not in reply:
+        raise XError(f"unexpected token reply: {sorted(reply)}")
+    return reply
+
+
+class LoginStore:
+    """The ``Login`` in progress as a JSON file beside the token file, so the
+    command can be run twice: once to print the URL, once with the result."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load(self) -> Login | None:
+        try:
+            data = json.loads(self.path.read_text())
+            return Login(
+                data["verifier"], data["state"], data["redirect_uri"], tuple(data["scopes"])
+            )
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            return None
+
+    def save(self, login: Login) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "verifier": login.verifier,
+            "state": login.state,
+            "redirect_uri": login.redirect_uri,
+            "scopes": list(login.scopes),
+        }
+        self.path.write_text(json.dumps(data) + "\n")
+        self.path.chmod(0o600)
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)

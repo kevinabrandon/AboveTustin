@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import secrets
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -148,6 +149,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     check.add_argument("--config", type=Path, default=config_path)
     check.add_argument("-v", "--verbose", action="store_true")
+    login = commands.add_parser(
+        "x-login",
+        help="authorize the X account in a browser and print the tokens for [x]",
+        description=(
+            "Prints the URL at which the posting account approves the app, then trades the "
+            "code the browser comes back with for the access and refresh tokens to put in "
+            "[x]. Run it once for the URL and again with --redirected, or at a terminal "
+            "where it asks."
+        ),
+    )
+    login.add_argument("--config", type=Path, default=config_path)
+    login.add_argument(
+        "--redirect-uri",
+        default=x_module.DEFAULT_REDIRECT_URI,
+        help="one of the app's callback URLs in the Developer Console (default %(default)s)",
+    )
+    login.add_argument(
+        "--scopes", nargs="+", default=list(x_module.SCOPES), help="default: %(default)s"
+    )
+    login.add_argument(
+        "--redirected",
+        metavar="URL",
+        help="the address the browser landed on after approving (or just the code in it)",
+    )
+    login.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -166,6 +192,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _compose(cfg, args.last)
     if args.command == "check":
         return _check(cfg, args.verbose)
+    if args.command == "x-login":
+        return _x_login(cfg, args.redirect_uri, tuple(args.scopes), args.redirected)
 
     seen = SeenCounter.load(cfg.log_path, cfg.post)
     log.info("%d posted sightings of %d aircraft in the log so far", seen.total, seen.aircraft)
@@ -196,6 +224,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 parser.exit(2, f"error: Threads login failed: {exc}\n")
             accounts.append(f"Threads as {username}")
         if cfg.x is not None:
+            if not (cfg.x.access_token and cfg.x.refresh_token):
+                parser.exit(2, f"error: {NO_X_TOKENS}\n")
             x = XPoster(cfg.x, cfg.x_post)
             try:
                 username = x.login()
@@ -355,6 +385,9 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
             log.error("threads: the token was not accepted: %s", exc)
             return 1
     if cfg.x is not None:
+        if not (cfg.x.access_token and cfg.x.refresh_token):
+            log.error("x: %s", NO_X_TOKENS)
+            return 1
         try:
             XPoster(cfg.x, cfg.x_post).login()
         except Exception as exc:
@@ -397,6 +430,63 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
                     webhook.name,
                     render_url(webhook, Post(sighting), cfg.post),
                 )
+    return 0
+
+
+NO_X_TOKENS = "[x] has no access_token and refresh_token yet; run abovetustin x-login"
+
+
+def _x_login(
+    cfg: config_module.Config, redirect_uri: str, scopes: tuple[str, ...], redirected: str | None
+) -> int:
+    """Walk through X's browser authorization. Without ``redirected``, start
+    one: print the URL and keep what the exchange will need (or, at a
+    terminal, ask for the result right away). With it, finish: trade the
+    code for the tokens and print them as the [x] lines to paste."""
+    if cfg.x is None:
+        print(
+            "error: x-login needs an [x] section with client_id (and client_secret)",
+            file=sys.stderr,
+        )
+        return 2
+    store = x_module.LoginStore(cfg.x.token_path.with_name("x_login.json"))
+    if redirected is None:
+        verifier, challenge = x_module.pkce_pair()
+        login = x_module.Login(verifier, secrets.token_urlsafe(16), redirect_uri, scopes)
+        store.save(login)
+        print(
+            "Open this as the account the bot will post as, and approve:\n\n"
+            f"  {x_module.authorize_url(cfg.x.client_id, login, challenge)}\n\n"
+            "The browser then lands on the redirect URI, which need not answer; copy the "
+            "whole address from its location bar."
+        )
+        if not sys.stdin.isatty():
+            print("\nThen run:  abovetustin x-login --redirected '<that address>'")
+            return 0
+        redirected = input("\nPaste it here: ")
+    else:
+        login = store.load()
+        if login is None:
+            print("error: no login in progress; run abovetustin x-login first", file=sys.stderr)
+            return 2
+    try:
+        code = x_module.code_from_redirect(redirected, login.state)
+        reply = x_module.exchange_code(cfg.x, login, code, timeout_s=cfg.x.timeout_s)
+    except x_module.XError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    store.clear()
+    granted = str(reply.get("scope", "")).split()
+    missing = sorted(set(login.scopes) - set(granted))
+    print(
+        "Put these in the [x] section of the config (replacing any there), then run "
+        "abovetustin check:\n\n"
+        f'access_token = "{reply["access_token"]}"\n'
+        f'refresh_token = "{reply["refresh_token"]}"\n'
+    )
+    print(f"Scopes granted: {' '.join(granted) or 'not reported'}")
+    if missing:
+        print(f"warning: not granted: {' '.join(missing)}", file=sys.stderr)
     return 0
 
 

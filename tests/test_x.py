@@ -324,3 +324,72 @@ def test_describe_error():
     )
     assert x.describe_error(502, "<html>") == "HTTP 502"
     assert x.describe_error(500, "[]") == "HTTP 500"
+
+
+class TestLogin:
+    LOGIN = x.Login("verifier", "st8", "http://localhost:8765/callback", x.SCOPES)
+
+    def test_pkce_challenge_matches_rfc_7636(self):
+        verifier, challenge = x.pkce_pair("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        assert challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        verifier, _ = x.pkce_pair()
+        assert 43 <= len(verifier) <= 128
+
+    def test_authorize_url(self):
+        url = x.authorize_url("CID", self.LOGIN, "chal")
+        assert url.startswith(x.AUTHORIZE_URL + "?response_type=code&client_id=CID&")
+        query = {k: v[0] for k, v in parse_qs(url.split("?", 1)[1]).items()}
+        assert query["scope"] == "tweet.read tweet.write users.read media offline.access"
+        assert query["redirect_uri"] == "http://localhost:8765/callback"
+        assert (query["state"], query["code_challenge"], query["code_challenge_method"]) == (
+            "st8",
+            "chal",
+            "S256",
+        )
+
+    def test_code_from_redirect(self):
+        assert (
+            x.code_from_redirect("http://localhost:8765/callback?state=st8&code=abc", "st8")
+            == "abc"
+        )
+        assert x.code_from_redirect("  abc \n", "st8") == "abc"
+        with pytest.raises(XError, match="state"):
+            x.code_from_redirect("http://localhost:8765/callback?state=other&code=abc", "st8")
+        with pytest.raises(XError, match="access_denied"):
+            x.code_from_redirect(
+                "http://localhost:8765/callback?error=access_denied&state=st8", "st8"
+            )
+        with pytest.raises(XError, match="no code"):
+            x.code_from_redirect("http://localhost:8765/callback?state=st8", "st8")
+
+    def test_exchange_code_sends_the_verifier_as_the_client(self, tmp_path):
+        calls = []
+
+        def transport(method, url, headers, body, timeout_s):
+            calls.append((method, url, headers, parse_qs(body.decode())))
+            return {"access_token": "A", "refresh_token": "R", "expires_in": 7200, "scope": "media"}
+
+        reply = x.exchange_code(config(tmp_path), self.LOGIN, "abc", transport)
+        assert reply["access_token"] == "A"
+        method, url, headers, form = calls[0]
+        assert (method, url) == ("POST", x.TOKEN_URL)
+        assert b64decode(headers["Authorization"].split()[1]) == b"CID:CSECRET"
+        assert form == {
+            "grant_type": ["authorization_code"],
+            "code": ["abc"],
+            "redirect_uri": ["http://localhost:8765/callback"],
+            "code_verifier": ["verifier"],
+            "client_id": ["CID"],
+        }
+        with pytest.raises(XError, match="unexpected token reply"):
+            x.exchange_code(config(tmp_path), self.LOGIN, "abc", lambda *a: {"error": "x"})
+
+    def test_login_store_round_trip(self, tmp_path):
+        store = x.LoginStore(tmp_path / "x_login.json")
+        assert store.load() is None
+        store.save(self.LOGIN)
+        assert store.load() == self.LOGIN
+        assert oct((tmp_path / "x_login.json").stat().st_mode & 0o777) == "0o600"
+        store.clear()
+        assert store.load() is None
+        store.clear()

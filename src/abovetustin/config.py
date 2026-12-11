@@ -334,8 +334,8 @@ def parse(text: str) -> Config:
             XConfig(
                 client_id=x.string("client_id"),
                 client_secret=x.string("client_secret", ""),
-                access_token=x.string("access_token"),
-                refresh_token=x.string("refresh_token"),
+                access_token=x.string("access_token", ""),
+                refresh_token=x.string("refresh_token", ""),
                 token_path=Path(
                     x.string("token_path", str(data_dir() / "x_token.json"))
                 ).expanduser(),

@@ -515,6 +515,60 @@ class TestCli:
         assert "X login failed: HTTP 401: Unauthorized" in err
         assert "CS" not in err and '"R"' not in err
 
+    def test_x_login_in_two_runs(self, tmp_path, capsys, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(
+            self.MINIMAL
+            + f'[x]\nclient_id = "CID"\nclient_secret = "CS"\ntoken_path = "{tmp_path}/t.json"\n'
+        )
+        import sys
+
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+        assert main.main(["x-login", "--config", str(cfg)]) == 0
+        out = capsys.readouterr().out
+        url = next(line.strip() for line in out.splitlines() if line.strip().startswith("https://"))
+        from urllib.parse import parse_qs
+
+        query = {k: v[0] for k, v in parse_qs(url.split("?", 1)[1]).items()}
+        assert query["client_id"] == "CID" and "media" in query["scope"]
+        assert (tmp_path / "x_login.json").exists()
+
+        exchanged = []
+
+        def transport(method, url, headers, body, timeout_s):
+            exchanged.append(parse_qs(body.decode()))
+            return {
+                "access_token": "A1",
+                "refresh_token": "R1",
+                "expires_in": 7200,
+                "scope": "tweet.read",
+            }
+
+        monkeypatch.setattr(main.x_module, "_urllib_transport", transport)
+        landed = f"http://localhost:8765/callback?state={query['state']}&code=thecode"
+        assert main.main(["x-login", "--config", str(cfg), "--redirected", landed]) == 0
+        out, err = capsys.readouterr()
+        assert 'access_token = "A1"\nrefresh_token = "R1"' in out
+        assert exchanged[0]["code"] == ["thecode"]
+        assert "not granted: media offline.access tweet.write users.read" in err
+        assert not (tmp_path / "x_login.json").exists()
+
+        assert main.main(["x-login", "--config", str(cfg), "--redirected", landed]) == 2
+        assert "no login in progress" in capsys.readouterr().err
+
+    def test_x_without_tokens_is_told_to_log_in(self, tmp_path, capsys, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + '[x]\nclient_id = "CID"\nclient_secret = "CS"\n')
+        with pytest.raises(SystemExit) as exc:
+            main.main(["run", "--config", str(cfg)])
+        assert exc.value.code == 2
+        assert "run abovetustin x-login" in capsys.readouterr().err
+        snap = Snapshot(T0, 0, ())
+        monkeypatch.setattr(main.readsb, "fetch", lambda url, receiver, timeout_s: snap)
+        with caplog.at_level(logging.ERROR):
+            assert main.main(["check", "--config", str(cfg)]) == 1
+        assert "x: [x] has no access_token and refresh_token yet" in caplog.text
+
     def test_check_reports_the_x_login(self, tmp_path, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"
         cfg.write_text(self.MINIMAL + self.X)

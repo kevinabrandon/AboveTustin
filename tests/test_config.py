@@ -354,8 +354,10 @@ class TestXSection:
         assert cfg.x_post.hashtags == ("#avgeek",) and cfg.post.hashtags == ()
 
     def test_missing_key_is_named(self):
-        with pytest.raises(config.ConfigError, match=r"\[x\] is missing refresh_token"):
-            config.parse(MINIMAL + self.KEYS.replace('refresh_token = "R"\n', ""))
+        with pytest.raises(config.ConfigError, match=r"\[x\] is missing client_id"):
+            config.parse(MINIMAL + self.KEYS.replace('client_id = "CID"\n', ""))
+        cfg = config.parse(MINIMAL + self.KEYS.replace('refresh_token = "R"\n', ""))
+        assert cfg.x.refresh_token == ""  # until x-login has run
         cfg = config.parse(MINIMAL + self.KEYS.replace('client_secret = "CS"\n', ""))
         assert cfg.x.client_secret == ""  # a public client has none
 

@@ -407,17 +407,19 @@ append = "${seen_ordinal} sighting."
 # is the lever: send X just the sightings worth paying for.
 #
 # At console.x.com create a project and an app, set the app's user
-# authentication to read and write, and on its Keys and tokens page take the
-# OAuth 2.0 client id and secret and generate an access token and refresh token
-# for the posting account with the tweet.read, tweet.write, users.read, media
-# and offline.access scopes (generate them after setting the permission, or they
-# come out read-only). The access token lasts two hours; the bot trades the
-# refresh token for a new pair before then and keeps the current pair in
-# token_path (mode 0600), since X retires a refresh token once used. So the pair
-# here is only the first; paste a new pair to start over, which is also the fix
+# authentication to read and write with http://localhost:8765/callback among
+# its callback URLs, and take the OAuth 2.0 client id and secret from its Keys
+# and tokens page. Then run `abovetustin x-login`: it prints a URL at which the
+# posting account approves the app, and turns the address the browser lands on
+# into the access_token and refresh_token below. (The console's own token
+# generator cannot grant the media scope, so a pair from there posts text but
+# cannot upload an image; the consumer key and bearer token are not needed.)
+# The access token lasts two hours; the bot trades the refresh token for a new
+# pair before then and keeps the current pair in token_path (mode 0600), since
+# X retires a refresh token once used. So the pair here is only the first;
+# run x-login again and paste a new pair to start over, which is also the fix
 # if the refresh token was used anywhere else. (OAuth 1.0a is closed to new
-# apps and retires in March 2027.) The console's consumer key and bearer token
-# are not needed.
+# apps and retires in March 2027.)
 # client_id = "..."
 # client_secret = "..."
 # access_token = "..."
