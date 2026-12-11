@@ -22,7 +22,7 @@ You need four things:
 * **[uv](https://docs.astral.sh/uv/)**, which fetches Python 3.12 and the
   dependencies itself on the first run
 * **A Bluesky account** with an app password (and, if you like, a Threads
-  account with an API token or an X developer app with its keys;
+  account with an API token or an X developer app with its tokens;
   `config.example.toml` says how to get them)
 
 ```sh

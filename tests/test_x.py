@@ -1,5 +1,7 @@
 import json
+from base64 import b64decode
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -7,7 +9,7 @@ import pytest
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import Post, x
 from abovetustin.post.template import PostConfig, Rule
-from abovetustin.post.x import XConfig, XError, XPoster
+from abovetustin.post.x import TokenStore, XConfig, XError, XPoster
 from abovetustin.render import MapImage
 from abovetustin.source.photos import Photo
 from abovetustin.tracker import Sighting
@@ -50,27 +52,52 @@ ALT = (
     "SKW4530, hex A1B2C3: 0.2 mi away at 1,600 ft, 59.7° above the horizon, heading SW at 132 mph, "
     "20:02:31"
 )
-CONFIG = XConfig("K", "KS", "T", "TS")
 API = x.API
 
 
+def config(tmp_path, **overrides):
+    return XConfig("CID", "CSECRET", "acc-0", "ref-0", tmp_path / "x_token.json", **overrides)
+
+
 class FakeX:
-    """X's side: records every request and answers like the API, after
-    checking that each one is signed as the account."""
+    """X's side: records every request and answers like the API. Knows which
+    access token is current and which refresh token is live; a refresh
+    retires the old refresh token and issues a new pair."""
 
     def __init__(self):
         self.calls = []
         self.media = 0
         self.refuse = None
+        self.access = "acc-0"
+        self.refresh = "ref-0"
+        self.refreshes = 0
 
     def __call__(self, method, url, headers, body, timeout_s):
-        auth = headers["Authorization"]
-        assert auth.startswith("OAuth ") and 'oauth_consumer_key="K"' in auth
-        assert 'oauth_token="T"' in auth and "oauth_signature=" in auth
         assert headers["User-Agent"].startswith("abovetustin/")
         self.calls.append((method, url, headers, body))
+        if url == x.TOKEN_URL:
+            form = {k: v[0] for k, v in parse_qs(body.decode()).items()}
+            assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+            assert b64decode(headers["Authorization"].split()[1]) == b"CID:CSECRET"
+            assert form["grant_type"] == "refresh_token"
+            if form["refresh_token"] != self.refresh:
+                raise XError(
+                    "HTTP 400: invalid_request: Value passed for the token was invalid.", 400
+                )
+            self.refreshes += 1
+            self.access = f"acc-{self.refreshes}"
+            self.refresh = f"ref-{self.refreshes}"
+            return {
+                "token_type": "bearer",
+                "expires_in": 7200,
+                "access_token": self.access,
+                "scope": "tweet.read tweet.write users.read media offline.access",
+                "refresh_token": self.refresh,
+            }
+        if headers["Authorization"] != f"Bearer {self.access}":
+            raise XError("HTTP 401: Unauthorized", 401)
         if self.refuse:
-            raise XError(self.refuse)
+            raise XError(*self.refuse)
         if url == f"{API}/users/me":
             return {"data": {"id": "12", "name": "Above", "username": "above_example"}}
         if url == f"{API}/media/upload":
@@ -85,37 +112,46 @@ class FakeX:
             return {"data": {"id": "1890", "text": json.loads(body)["text"]}}
         raise AssertionError(url)
 
+    def urls(self):
+        return [u for m, u, h, b in self.calls]
+
     def bodies(self, path):
         return [json.loads(b) for m, u, h, b in self.calls if u == f"{API}/{path}"]
 
 
-def poster(config=CONFIG, post_config=POST_CONFIG):
+def poster(tmp_path, cfg=None, post_config=POST_CONFIG, now=T0):
     fake = FakeX()
-    return XPoster(config, post_config, transport=fake, nonce=lambda: "n", clock=lambda: 1.0), fake
+    clock = {"now": now}
+    p = XPoster(cfg or config(tmp_path), post_config, transport=fake, clock=lambda: clock["now"])
+    return p, fake, clock
 
 
-def test_login_reads_the_account():
-    p, fake = poster()
+def test_login_reads_the_account_and_records_the_tokens(tmp_path):
+    p, fake, _ = poster(tmp_path)
     assert p.login() == "above_example"
-    assert [c[:2] for c in fake.calls] == [("GET", f"{API}/users/me")]
+    assert fake.urls() == [f"{API}/users/me"]
     assert fake.calls[0][3] is None
+    saved = json.loads((tmp_path / "x_token.json").read_text())
+    assert saved == {
+        "source": "ref-0",
+        "access_token": "acc-0",
+        "refresh_token": "ref-0",
+        "expires_at": None,
+    }
+    assert oct((tmp_path / "x_token.json").stat().st_mode & 0o777) == "0o600"
 
 
-def test_bad_keys_raise_with_xs_message():
-    p, fake = poster()
-    fake.refuse = "HTTP 401: Unauthorized"
-    with pytest.raises(XError, match="401"):
+def test_bad_tokens_raise_with_xs_message(tmp_path):
+    p, fake, _ = poster(tmp_path)
+    fake.refuse = ("HTTP 403: Forbidden: Your client app is not configured", 403)
+    with pytest.raises(XError, match="403"):
         p.login()
 
 
-def test_post_uploads_the_map_with_alt_text_and_no_links():
-    p, fake = poster()
+def test_post_uploads_the_map_with_alt_text_and_no_links(tmp_path):
+    p, fake, _ = poster(tmp_path)
     assert p.post(Post(SIGHTING, MAP, PHOTO)) == "1890"
-    assert [c[:2] for c in fake.calls] == [
-        ("POST", f"{API}/media/upload"),
-        ("POST", f"{API}/media/metadata"),
-        ("POST", f"{API}/tweets"),
-    ]
+    assert fake.urls() == [f"{API}/media/upload", f"{API}/media/metadata", f"{API}/tweets"]
     upload = fake.calls[0][3]
     assert b'name="media_category"\r\n\r\ntweet_image' in upload
     assert (
@@ -126,8 +162,8 @@ def test_post_uploads_the_map_with_alt_text_and_no_links():
     assert fake.bodies("tweets") == [{"text": TEXT, "media": {"media_ids": ["m1"]}}]
 
 
-def test_links_on_writes_them_out_and_brings_the_photo():
-    p, fake = poster(XConfig("K", "KS", "T", "TS", links=True))
+def test_links_on_writes_them_out_and_brings_the_photo(tmp_path):
+    p, fake, _ = poster(tmp_path, config(tmp_path, links=True))
     p.post(Post(SIGHTING, MAP, PHOTO))
     assert fake.media == 2
     assert b'filename="image.png"\r\nContent-Type: image/png\r\n\r\n\x89PNGpic' in fake.calls[2][3]
@@ -151,66 +187,112 @@ def test_links_count_as_t_co_links_within_the_limit():
     assert len(body) + len("\nadsb.fi: ") + x.URL_LENGTH <= x.MAX_LENGTH
 
 
-def test_alt_text_can_be_turned_off():
-    p, fake = poster(XConfig("K", "KS", "T", "TS", alt_text=False))
+def test_alt_text_can_be_turned_off(tmp_path):
+    p, fake, _ = poster(tmp_path, config(tmp_path, alt_text=False))
     p.post(Post(SIGHTING, MAP))
-    assert [c[1] for c in fake.calls] == [f"{API}/media/upload", f"{API}/tweets"]
+    assert fake.urls() == [f"{API}/media/upload", f"{API}/tweets"]
 
 
-def test_no_image_is_a_text_post():
-    p, fake = poster()
+def test_no_image_is_a_text_post(tmp_path):
+    p, fake, _ = poster(tmp_path)
     p.post(Post(SIGHTING))
     assert fake.bodies("tweets") == [{"text": TEXT}]
 
 
-def test_only_tagged_leaves_out_posts_without_the_tag():
-    p, fake = poster(XConfig("K", "KS", "T", "TS", only_tagged=frozenset({"#Military"})))
+def test_only_tagged_leaves_out_posts_without_the_tag(tmp_path):
+    p, fake, _ = poster(tmp_path, config(tmp_path, only_tagged=frozenset({"#Military"})))
     assert p.post(Post(SIGHTING, MAP)) is None
     assert fake.calls == []
-    p, fake = poster(XConfig("K", "KS", "T", "TS", only_tagged=frozenset({"#ProbablyLanding"})))
+    p, fake, _ = poster(tmp_path, config(tmp_path, only_tagged=frozenset({"#ProbablyLanding"})))
     assert p.post(Post(SIGHTING, MAP)) == "1890"
 
 
-def test_skipped_post_is_not_sent():
-    p, fake = poster()
+def test_skipped_post_is_not_sent(tmp_path):
+    p, fake, _ = poster(tmp_path)
     assert p.post(Post(SIGHTING, MAP, skipped_by="rule 3")) is None
     assert fake.calls == []
 
 
-def test_upload_error_stops_the_post():
-    p, fake = poster()
-    fake.refuse = "HTTP 402: Payment Required: Insufficient credits"
+def test_upload_error_stops_the_post(tmp_path):
+    p, fake, _ = poster(tmp_path)
+    fake.refuse = ("HTTP 402: Payment Required: Insufficient credits", 402)
     with pytest.raises(XError, match="402"):
         p.post(Post(SIGHTING, MAP))
     assert len(fake.calls) == 1
 
 
-def test_long_alt_text_is_cut_to_xs_limit():
-    p, fake = poster()
+def test_long_alt_text_is_cut_to_xs_limit(tmp_path):
+    p, fake, _ = poster(tmp_path)
     p._upload(b"\xff\xd8", "a" * 1200)
     assert len(fake.bodies("media/metadata")[0]["metadata"]["alt_text"]["text"]) == 1000
 
 
-def test_signature_matches_the_published_example():
-    # The worked example in X's "Creating a signature" guide.
-    header = x.authorization(
-        "POST",
-        "https://api.x.com/1.1/statuses/update.json?include_entities=true",
-        "xvz1evFS4wEEPTGEFPHBog",
-        "kAcSOqF21Fu85e7zjz7ZN2U4ZRhfV3WpwPAoE3Z7kBw",
-        "370773112-GmHxMAgYyLbNEtIKZeRNFsMKPR9EyMZeS9weJAEb",
-        "LswwdoUaIvS8ltyTt5jkRh4J50vUPVVHtR2YPi5kE",
-        nonce="kYjzVBB8Y0ZFabxSWbWovY3uYSQ2pTgmZeNu2VS4cg",
-        timestamp=1318622958,
-        form={"status": "Hello Ladies + Gentlemen, a signed OAuth request!"},
-    )
-    assert 'oauth_signature="Ls93hJiZbQ3akF3HF3x1Bz8%2FzU4%3D"' in header
-    assert header.startswith('OAuth oauth_consumer_key="xvz1evFS4wEEPTGEFPHBog", oauth_nonce=')
-    assert 'oauth_version="1.0"' in header
+class TestTokens:
+    def test_a_rejected_access_token_is_refreshed_once_and_the_pair_kept(self, tmp_path):
+        p, fake, _ = poster(tmp_path)
+        fake.access = "acc-stale"  # the config's access token has expired
+        assert p.login() == "above_example"
+        assert fake.urls() == [f"{API}/users/me", x.TOKEN_URL, f"{API}/users/me"]
+        assert fake.calls[2][2]["Authorization"] == "Bearer acc-1"
+        saved = json.loads((tmp_path / "x_token.json").read_text())
+        assert (saved["source"], saved["access_token"], saved["refresh_token"]) == (
+            "ref-0",
+            "acc-1",
+            "ref-1",
+        )
+        assert saved["expires_at"] == (T0 + timedelta(hours=2)).isoformat()
 
+    def test_refreshed_before_the_access_token_runs_out(self, tmp_path):
+        p, fake, clock = poster(tmp_path)
+        fake.access = "acc-stale"
+        p.login()  # refreshed: acc-1 until T0 + 2 h
+        clock["now"] = T0 + timedelta(hours=1, minutes=49)
+        p.post(Post(SIGHTING))
+        assert fake.refreshes == 1
+        clock["now"] = T0 + timedelta(hours=1, minutes=51)
+        p.post(Post(SIGHTING))
+        assert fake.refreshes == 2
+        assert fake.calls[-1][2]["Authorization"] == "Bearer acc-2"
 
-def test_percent_encoding_is_rfc_3986():
-    assert x.percent("Ladies + Gentlemen!~") == "Ladies%20%2B%20Gentlemen%21~"
+    def test_the_kept_pair_outlives_a_restart(self, tmp_path):
+        p, fake, _ = poster(tmp_path)
+        fake.access = "acc-stale"
+        p.login()
+        again = XPoster(config(tmp_path), POST_CONFIG, transport=fake, clock=lambda: T0)
+        assert again.login() == "above_example"
+        assert fake.refreshes == 1  # the saved acc-1 / ref-1 pair was used, not the config's
+
+    def test_a_new_config_pair_starts_over(self, tmp_path):
+        TokenStore(tmp_path / "x_token.json").save(x.TokenState("ref-old", "acc-9", "ref-9"))
+        p, fake, _ = poster(tmp_path)
+        assert (p.state.access_token, p.state.refresh_token) == ("acc-0", "ref-0")
+
+    def test_a_damaged_state_file_starts_over(self, tmp_path):
+        (tmp_path / "x_token.json").write_text("{not json")
+        p, fake, _ = poster(tmp_path)
+        assert p.state.refresh_token == "ref-0"
+        (tmp_path / "x_token.json").write_text('{"source": "ref-0"}')
+        p, fake, _ = poster(tmp_path)
+        assert p.state.access_token == "acc-0"
+
+    def test_a_used_up_refresh_token_is_explained(self, tmp_path):
+        p, fake, _ = poster(tmp_path)
+        fake.access = "acc-stale"
+        fake.refresh = "ref-elsewhere"
+        with pytest.raises(XError, match="refresh failed.*new access_token and refresh_token"):
+            p.login()
+
+    def test_a_public_client_sends_its_id_in_the_form(self, tmp_path):
+        cfg = XConfig("CID", "", "acc-0", "ref-0", tmp_path / "t.json")
+
+        def transport(method, url, headers, body, timeout_s):
+            assert "Authorization" not in headers
+            assert parse_qs(body.decode())["client_id"] == ["CID"]
+            return {"access_token": "a", "refresh_token": "r", "expires_in": 7200}
+
+        p = XPoster(cfg, POST_CONFIG, transport=transport, clock=lambda: T0)
+        p._refresh()
+        assert p.state.access_token == "a"
 
 
 def test_multipart_body_has_the_fields_and_the_file():
@@ -233,6 +315,12 @@ def test_describe_error():
     )
     assert x.describe_error(400, '{"errors":[{"message":"media_ids: bad","code":44}]}') == (
         "HTTP 400: media_ids: bad"
+    )
+    assert (
+        x.describe_error(
+            400, '{"error":"invalid_request","error_description":"The token was invalid."}'
+        )
+        == "HTTP 400: invalid_request: The token was invalid."
     )
     assert x.describe_error(502, "<html>") == "HTTP 502"
     assert x.describe_error(500, "[]") == "HTTP 500"

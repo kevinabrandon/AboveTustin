@@ -407,18 +407,26 @@ append = "${seen_ordinal} sighting."
 # is the lever: send X just the sightings worth paying for.
 #
 # At console.x.com create a project and an app, set the app's user
-# authentication to read and write, then on its Keys and tokens page generate
-# the API key and secret and an access token and secret for the posting
-# account (generate the tokens after setting the permission, or they come out
-# read-only). None of the four expire.
-# api_key = "..."
-# api_key_secret = "..."
+# authentication to read and write, and on its Keys and tokens page take the
+# OAuth 2.0 client id and secret and generate an access token and refresh token
+# for the posting account with the tweet.read, tweet.write, users.read, media
+# and offline.access scopes (generate them after setting the permission, or they
+# come out read-only). The access token lasts two hours; the bot trades the
+# refresh token for a new pair before then and keeps the current pair in
+# token_path (mode 0600), since X retires a refresh token once used. So the pair
+# here is only the first; paste a new pair to start over, which is also the fix
+# if the refresh token was used anywhere else. (OAuth 1.0a is closed to new
+# apps and retires in March 2027.) The console's consumer key and bearer token
+# are not needed.
+# client_id = "..."
+# client_secret = "..."
 # access_token = "..."
-# access_token_secret = "..."
+# refresh_token = "..."
 # links = false
 # alt_text = true
 # only_tagged = ["#Military", "#Helicopter", "#Vintage"]
 # template = "..."
 # hashtags = ["#avgeek"]
 # [[x.rules]]
+# token_path = "~/.local/share/abovetustin/x_token.json"
 # timeout = "30 s"

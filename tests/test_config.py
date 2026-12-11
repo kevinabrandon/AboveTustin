@@ -325,10 +325,7 @@ class TestThreadsSection:
 
 
 class TestXSection:
-    KEYS = (
-        '[x]\napi_key = "K"\napi_key_secret = "KS"\naccess_token = "T"\n'
-        'access_token_secret = "TS"\n'
-    )
+    KEYS = '[x]\nclient_id = "CID"\nclient_secret = "CS"\naccess_token = "A"\nrefresh_token = "R"\n'
 
     def test_absent(self):
         assert config.parse(MINIMAL).x is None
@@ -336,8 +333,9 @@ class TestXSection:
     def test_defaults(self):
         cfg = config.parse(MINIMAL + self.KEYS)
         assert cfg.x is not None
-        assert (cfg.x.api_key, cfg.x.api_key_secret) == ("K", "KS")
-        assert (cfg.x.access_token, cfg.x.access_token_secret) == ("T", "TS")
+        assert (cfg.x.client_id, cfg.x.client_secret) == ("CID", "CS")
+        assert (cfg.x.access_token, cfg.x.refresh_token) == ("A", "R")
+        assert cfg.x.token_path == config.data_dir() / "x_token.json"
         assert cfg.x.links is False and cfg.x.alt_text is True
         assert cfg.x.timeout_s == 30.0 and cfg.x.only_tagged == frozenset()
         assert cfg.x_post == cfg.post
@@ -348,15 +346,18 @@ class TestXSection:
             + '[post]\n[[post.rules]]\ntag = "#Heli"\ncategory = ["helicopter"]\n'
             + self.KEYS
             + 'links = true\nalt_text = false\ntimeout = "10 s"\nonly_tagged = ["#Heli"]\n'
-            + 'hashtags = ["#avgeek"]\n'
+            + 'hashtags = ["#avgeek"]\ntoken_path = "~/x.json"\n'
         )
         assert (cfg.x.links, cfg.x.alt_text, cfg.x.timeout_s) == (True, False, 10.0)
+        assert cfg.x.token_path == Path("~/x.json").expanduser()
         assert cfg.x.only_tagged == frozenset({"#Heli"})
         assert cfg.x_post.hashtags == ("#avgeek",) and cfg.post.hashtags == ()
 
     def test_missing_key_is_named(self):
-        with pytest.raises(config.ConfigError, match=r"\[x\] is missing access_token_secret"):
-            config.parse(MINIMAL + self.KEYS.replace('access_token_secret = "TS"\n', ""))
+        with pytest.raises(config.ConfigError, match=r"\[x\] is missing refresh_token"):
+            config.parse(MINIMAL + self.KEYS.replace('refresh_token = "R"\n', ""))
+        cfg = config.parse(MINIMAL + self.KEYS.replace('client_secret = "CS"\n', ""))
+        assert cfg.x.client_secret == ""  # a public client has none
 
     def test_only_tagged_must_name_a_rule_tag(self):
         with pytest.raises(config.ConfigError, match=r"\[x\] only_tagged: #Nope is not the tag"):

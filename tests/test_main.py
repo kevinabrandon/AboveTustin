@@ -478,10 +478,7 @@ class TestCli:
         assert "no [bluesky], [threads] or [x] section" in capsys.readouterr().err
 
     THREADS = '[threads]\naccess_token = "TH"\n'
-    X = (
-        '[x]\napi_key = "K"\napi_key_secret = "KS"\naccess_token = "T"\n'
-        'access_token_secret = "TS"\n'
-    )
+    X = '[x]\nclient_id = "CID"\nclient_secret = "CS"\naccess_token = "A"\nrefresh_token = "R"\n'
 
     def test_live_run_fails_fast_on_a_bad_threads_token(self, tmp_path, capsys, monkeypatch):
         cfg = tmp_path / "c.toml"
@@ -508,7 +505,7 @@ class TestCli:
         def refuse(self):
             from abovetustin.post.x import XError
 
-            raise XError("HTTP 401: Unauthorized")
+            raise XError("HTTP 401: Unauthorized", 401)
 
         monkeypatch.setattr(main.XPoster, "login", refuse)
         with pytest.raises(SystemExit) as exc:
@@ -516,7 +513,7 @@ class TestCli:
         assert exc.value.code == 2
         err = capsys.readouterr().err
         assert "X login failed: HTTP 401: Unauthorized" in err
-        assert "KS" not in err and "TS" not in err
+        assert "CS" not in err and '"R"' not in err
 
     def test_check_reports_the_x_login(self, tmp_path, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"
@@ -534,7 +531,7 @@ class TestCli:
         monkeypatch.setattr(main.XPoster, "login", refuse)
         with caplog.at_level(logging.ERROR):
             assert main.main(["check", "--config", str(cfg)]) == 1
-        assert "x: the keys were not accepted: HTTP 401" in caplog.text
+        assert "x: the tokens were not accepted: HTTP 401" in caplog.text
 
     def test_check_reports_the_threads_login(self, tmp_path, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"

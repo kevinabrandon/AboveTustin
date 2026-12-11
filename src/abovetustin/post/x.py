@@ -1,10 +1,13 @@
 """Post sightings to X through the X API v2.
 
 The post is the Bluesky one cut to X's 280 characters, with the same images
-uploaded again and given the same alt text. X signs every request with
-OAuth 1.0a user context: the app's key and secret plus an access token and
-secret for the posting account, none of which expire. The signing is a few
-lines of HMAC-SHA1, so no library is needed.
+uploaded again and given the same alt text. Requests carry an OAuth 2.0
+user access token for the posting account, which lasts two hours; the bot
+trades the refresh token for a new pair before each one runs out and keeps
+the current pair in a small file under the data directory, since X retires
+a refresh token once it has been used. The pair in the config is only the
+first; a new pair there starts over. (OAuth 1.0a, with its tokens that
+never expired, is closed to new apps and retires in March 2027.)
 
 X charges for the API per request, and the prices shape the defaults here.
 A plain post costs about a cent and a half, but a post that carries a URL
@@ -19,17 +22,16 @@ notice; the Developer Console has the current ones and takes a spending cap.
 
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 import secrets
-import time
 from base64 import b64encode
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from hashlib import sha1
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from abovetustin import __version__
@@ -47,7 +49,10 @@ URL_LENGTH = 23
 #: X allows 1,000 characters of alt text per image.
 MAX_ALT_LENGTH = 1000
 API = "https://api.x.com/2"
+TOKEN_URL = f"{API}/oauth2/token"
 USER_AGENT = f"abovetustin/{__version__}"
+#: Refresh the access token when it has less than this of its two hours left.
+REFRESH_WHEN_LEFT = timedelta(minutes=10)
 
 #: One HTTP request: (method, url, headers, body, timeout_s) -> the JSON reply.
 Transport = Callable[[str, str, dict[str, str], bytes | None, float], dict]
@@ -56,16 +61,22 @@ Transport = Callable[[str, str, dict[str, str], bytes | None, float], dict]
 class XError(Exception):
     """X refused or could not be reached; the message says why."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 @dataclass(frozen=True, slots=True)
 class XConfig:
-    #: The app's API key and secret (OAuth 1.0a consumer key and secret).
-    api_key: str
-    api_key_secret: str
-    #: The posting account's access token and secret, made with read and write
-    #: permission.
+    #: The app's OAuth 2.0 client id and secret.
+    client_id: str
+    client_secret: str
+    #: The posting account's first access token and refresh token, with the
+    #: tweet.read, tweet.write, users.read, media and offline.access scopes.
     access_token: str
-    access_token_secret: str
+    refresh_token: str
+    #: Where the current token pair is kept once the first has been refreshed.
+    token_path: Path
     #: Write the tracking links (and the photo credit, so the photo) under the
     #: text. Off by default: a post with a URL costs far more.
     links: bool = False
@@ -76,12 +87,70 @@ class XConfig:
     only_tagged: frozenset[str] = frozenset()
 
 
-def footer(links: Sequence[Link]) -> str:
+@dataclass(frozen=True, slots=True)
+class TokenState:
+    """The token pair in use. ``source`` is the config's refresh token it
+    descends from, so a new pair in the config starts over."""
+
+    source: str
+    access_token: str
+    refresh_token: str
+    #: Unknown for the pair straight from the config.
+    expires_at: datetime | None = None
+
+
+class TokenStore:
+    """``TokenState`` as a JSON file, readable by its owner only."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load(self, access_token: str, refresh_token: str) -> TokenState:
+        fresh = TokenState(refresh_token, access_token, refresh_token)
+        try:
+            data = json.loads(self.path.read_text())
+        except (FileNotFoundError, ValueError):
+            return fresh
+        if not isinstance(data, dict) or data.get("source") != refresh_token:
+            return fresh
+        try:
+            expires = data.get("expires_at")
+            return TokenState(
+                refresh_token,
+                data["access_token"],
+                data["refresh_token"],
+                None if expires is None else datetime.fromisoformat(expires),
+            )
+        except (KeyError, TypeError, ValueError):
+            return fresh
+
+    def save(self, state: TokenState) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "source": state.source,
+                    "access_token": state.access_token,
+                    "refresh_token": state.refresh_token,
+                    "expires_at": None
+                    if state.expires_at is None
+                    else state.expires_at.isoformat(),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        tmp.chmod(0o600)
+        tmp.replace(self.path)
+
+
+def footer(links: list[Link]) -> str:
     """The links under the text, one per line, each with its label."""
     return "".join(f"\n{link.label}: {link.url}" for link in links)
 
 
-def footer_length(links: Sequence[Link]) -> int:
+def footer_length(links: list[Link]) -> int:
     """How much of the 280 characters the footer takes, as X counts it."""
     return sum(len(f"\n{link.label}: ") + URL_LENGTH for link in links)
 
@@ -118,20 +187,30 @@ class XPoster:
         config: XConfig,
         post_config: PostConfig,
         transport: Transport | None = None,
-        nonce: Callable[[], str] | None = None,
-        clock: Callable[[], float] = time.time,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.config = config
         self.post_config = post_config
         self._transport = transport or _urllib_transport
-        self._nonce = nonce or (lambda: secrets.token_hex(16))
-        self._clock = clock
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._store = TokenStore(config.token_path)
+        self._state: TokenState | None = None
         self.username: str | None = None
 
+    @property
+    def state(self) -> TokenState:
+        """The token pair in use: the config's, or the one that replaced it."""
+        if self._state is None:
+            self._state = self._store.load(self.config.access_token, self.config.refresh_token)
+        return self._state
+
     def login(self) -> str:
-        """Check the keys against the account they belong to; returns the
-        username. Raises XError when X does not accept them. (This is one
-        read of the bot's own user, which X bills at a fraction of a cent.)"""
+        """Check the tokens against the account they belong to, refreshing
+        them if need be; returns the username. Raises XError when X does not
+        accept them. (One read of the bot's own user, billed at a fraction of
+        a cent.)"""
+        self._state = self._store.load(self.config.access_token, self.config.refresh_token)
+        self._store.save(self._state)
         me = self._request("GET", f"{API}/users/me")["data"]
         self.username = str(me.get("username") or me["id"])
         log.info("logged in to X as @%s", self.username)
@@ -183,79 +262,68 @@ class XPoster:
         body: bytes | None = None,
         content_type: str | None = None,
     ) -> dict:
+        """One request as the account, refreshing the access token first when
+        it is about to expire, and once more if X turns it down anyway."""
         if json_body is not None:
             body = json.dumps(json_body).encode()
             content_type = "application/json"
+        if self.state.expires_at is not None and (
+            self.state.expires_at - self._clock() <= REFRESH_WHEN_LEFT
+        ):
+            self._refresh()
+        try:
+            return self._send(method, url, body, content_type)
+        except XError as exc:
+            if exc.status != 401:
+                raise
+            log.info("X turned the access token down; refreshing it")
+            self._refresh()
+            return self._send(method, url, body, content_type)
+
+    def _send(self, method: str, url: str, body: bytes | None, content_type: str | None) -> dict:
         headers = {
-            "Authorization": authorization(
-                method,
-                url,
-                self.config.api_key,
-                self.config.api_key_secret,
-                self.config.access_token,
-                self.config.access_token_secret,
-                nonce=self._nonce(),
-                timestamp=int(self._clock()),
-            ),
+            "Authorization": f"Bearer {self.state.access_token}",
             "User-Agent": USER_AGENT,
         }
         if content_type is not None:
             headers["Content-Type"] = content_type
         return self._transport(method, url, headers, body, self.config.timeout_s)
 
-
-def percent(value: str) -> str:
-    """RFC 3986 percent-encoding, the way OAuth 1.0a wants it."""
-    return quote(value, safe="-._~")
-
-
-def signature(
-    method: str,
-    url: str,
-    params: dict[str, str],
-    api_key_secret: str,
-    access_token_secret: str,
-) -> str:
-    """The HMAC-SHA1 signature over the request: its method, its URL without
-    the query, and every parameter (the oauth_ ones, the query's and a form
-    body's), sorted. A JSON or multipart body is not part of it."""
-    parts = urlsplit(url)
-    base_url = urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, "", ""))
-    pairs = sorted((percent(k), percent(v)) for k, v in params.items())
-    normalized = "&".join(f"{k}={v}" for k, v in pairs)
-    base = "&".join((method.upper(), percent(base_url), percent(normalized)))
-    key = f"{percent(api_key_secret)}&{percent(access_token_secret)}".encode()
-    return b64encode(hmac.new(key, base.encode(), sha1).digest()).decode()
-
-
-def authorization(
-    method: str,
-    url: str,
-    api_key: str,
-    api_key_secret: str,
-    access_token: str,
-    access_token_secret: str,
-    *,
-    nonce: str,
-    timestamp: int,
-    form: dict[str, str] | None = None,
-) -> str:
-    """The OAuth 1.0a Authorization header for one request. ``form`` holds the
-    parameters of a form-encoded body, which are signed; a JSON or multipart
-    body is not."""
-    oauth = {
-        "oauth_consumer_key": api_key,
-        "oauth_nonce": nonce,
-        "oauth_signature_method": "HMAC-SHA1",
-        "oauth_timestamp": str(timestamp),
-        "oauth_token": access_token,
-        "oauth_version": "1.0",
-    }
-    params = dict(oauth)
-    params.update(parse_qsl(urlsplit(url).query, keep_blank_values=True))
-    params.update(form or {})
-    oauth["oauth_signature"] = signature(method, url, params, api_key_secret, access_token_secret)
-    return "OAuth " + ", ".join(f'{percent(k)}="{percent(v)}"' for k, v in sorted(oauth.items()))
+    def _refresh(self) -> None:
+        """Trade the refresh token for a new access token and refresh token
+        and keep them. X retires the old refresh token, so a failure here
+        that is X's refusal means a new pair is needed in the config."""
+        state = self.state
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        form = {"grant_type": "refresh_token", "refresh_token": state.refresh_token}
+        if self.config.client_secret:
+            basic = b64encode(f"{self.config.client_id}:{self.config.client_secret}".encode())
+            headers["Authorization"] = f"Basic {basic.decode()}"
+        else:
+            form["client_id"] = self.config.client_id
+        try:
+            data = self._transport(
+                "POST", TOKEN_URL, headers, urlencode(form).encode(), self.config.timeout_s
+            )
+            access = str(data["access_token"])
+            refresh = str(data.get("refresh_token") or state.refresh_token)
+            expires_at = self._clock() + timedelta(seconds=int(data["expires_in"]))
+        except XError as exc:
+            raise XError(
+                f"X token refresh failed: {exc}; if the refresh token was used elsewhere, put a "
+                "new access_token and refresh_token in the config",
+                exc.status,
+            ) from None
+        except (KeyError, TypeError, ValueError) as exc:
+            raise XError(f"X token refresh failed: unexpected reply ({exc!r})") from None
+        self._state = replace(
+            state, access_token=access, refresh_token=refresh, expires_at=expires_at
+        )
+        self._store.save(self._state)
+        log.info("refreshed the X tokens; the access token expires %s", expires_at.isoformat())
 
 
 def multipart(
@@ -291,14 +359,15 @@ def multipart(
 def _urllib_transport(
     method: str, url: str, headers: dict[str, str], body: bytes | None, timeout_s: float
 ) -> dict:
-    """One request to the X API; the keys travel in the Authorization header,
+    """One request to the X API; the tokens travel in the Authorization header,
     never in a log line. Errors come back as XError with X's message."""
     request = Request(url, data=body, method=method, headers=headers)
     try:
         with urlopen(request, timeout=timeout_s) as response:
             return json.loads(response.read().decode())
     except HTTPError as exc:
-        raise XError(describe_error(exc.code, exc.read().decode(errors="replace"))) from None
+        text = exc.read().decode(errors="replace")
+        raise XError(describe_error(exc.code, text), exc.code) from None
     except URLError as exc:
         raise XError(f"cannot reach X: {exc.reason}") from None
     except TimeoutError:
@@ -307,15 +376,15 @@ def _urllib_transport(
 
 def describe_error(status: int, body: str) -> str:
     """X's title and detail out of an error reply (or the messages of its
-    older errors list), or the bare status."""
+    older errors list, or an OAuth error), or the bare status."""
     try:
         reply = json.loads(body)
     except ValueError:
         return f"HTTP {status}"
     if not isinstance(reply, dict):
         return f"HTTP {status}"
-    title = reply.get("title")
-    detail = reply.get("detail")
+    title = reply.get("title") or reply.get("error")
+    detail = reply.get("detail") or reply.get("error_description")
     if title or detail:
         if title and detail and title != detail:
             return f"HTTP {status}: {title}: {detail}"

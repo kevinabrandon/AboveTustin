@@ -332,10 +332,13 @@ def parse(text: str) -> Config:
         ),
         x=(
             XConfig(
-                api_key=x.string("api_key"),
-                api_key_secret=x.string("api_key_secret"),
+                client_id=x.string("client_id"),
+                client_secret=x.string("client_secret", ""),
                 access_token=x.string("access_token"),
-                access_token_secret=x.string("access_token_secret"),
+                refresh_token=x.string("refresh_token"),
+                token_path=Path(
+                    x.string("token_path", str(data_dir() / "x_token.json"))
+                ).expanduser(),
                 links=x.boolean("links", False),
                 alt_text=x.boolean("alt_text", True),
                 timeout_s=x.quantity("timeout", "s", "30 s"),

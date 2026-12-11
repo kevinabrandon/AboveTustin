@@ -358,7 +358,7 @@ def _check(cfg: config_module.Config, verbose: bool = False) -> int:
         try:
             XPoster(cfg.x, cfg.x_post).login()
         except Exception as exc:
-            log.error("x: the keys were not accepted: %s", exc)
+            log.error("x: the tokens were not accepted: %s", exc)
             return 1
     if cfg.aeroapi is not None:
         try:
