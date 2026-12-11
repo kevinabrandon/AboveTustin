@@ -33,6 +33,7 @@ from abovetustin.post.template import (
 )
 from abovetustin.post.threads import IMAGE_SOURCES, ThreadsConfig
 from abovetustin.post.webhook import METHODS, URL_ONLY_VARIABLES, WebhookConfig
+from abovetustin.post.x import XConfig
 from abovetustin.render.tar1090 import CENTER_MODES, PHOTO_SOURCES, RenderConfig
 from abovetustin.source.aeroapi import DEFAULT_URL as DEFAULT_AEROAPI_URL
 from abovetustin.source.aeroapi import AeroApiConfig
@@ -154,12 +155,15 @@ class Config:
     webhooks: tuple[WebhookConfig, ...]
     #: None when no Bluesky account is configured.
     bluesky: BlueskyConfig | None
-    #: None when no Threads account is configured. Without either, the bot only logs.
+    #: None when no Threads account is configured.
     threads: ThreadsConfig | None
+    #: None when no X account is configured. Without any account, the bot only logs.
+    x: XConfig | None
     #: What each account posts: ``post`` with that section's own template,
     #: hashtags or rules in place of the shared ones, where it gives any.
     bluesky_post: PostConfig
     threads_post: PostConfig
+    x_post: PostConfig
 
 
 def load(path: Path = DEFAULT_PATH) -> Config:
@@ -188,6 +192,7 @@ def parse(text: str) -> Config:
     post = _Section(data, "post", required=False)
     bluesky = _Section(data, "bluesky", required=False)
     threads = _Section(data, "threads", required=False)
+    x = _Section(data, "x", required=False)
 
     operator_contact = render.string("operator_contact", "").strip()
     photo_source = render.string("photo_source", "planespotting")
@@ -228,6 +233,7 @@ def parse(text: str) -> Config:
     )
     bluesky_post, bluesky_only = _network_post(bluesky, post_config)
     threads_post, threads_only = _network_post(threads, post_config)
+    x_post, x_only = _network_post(x, post_config)
 
     return Config(
         receiver=(receiver.number("latitude_deg"), receiver.number("longitude_deg")),
@@ -324,8 +330,26 @@ def parse(text: str) -> Config:
             if threads.table
             else None
         ),
+        x=(
+            XConfig(
+                client_id=x.string("client_id"),
+                client_secret=x.string("client_secret", ""),
+                access_token=x.string("access_token", ""),
+                refresh_token=x.string("refresh_token", ""),
+                token_path=Path(
+                    x.string("token_path", str(data_dir() / "x_token.json"))
+                ).expanduser(),
+                links=x.boolean("links", False),
+                alt_text=x.boolean("alt_text", True),
+                timeout_s=x.quantity("timeout", "s", "30 s"),
+                only_tagged=x_only,
+            )
+            if x.table
+            else None
+        ),
         bluesky_post=bluesky_post,
         threads_post=threads_post,
+        x_post=x_post,
     )
 
 

@@ -325,6 +325,48 @@ class TestThreadsSection:
             config.parse(MINIMAL + self.BLUESKY + '[threads]\nimages = "bluesky"\n')
 
 
+class TestXSection:
+    KEYS = '[x]\nclient_id = "CID"\nclient_secret = "CS"\naccess_token = "A"\nrefresh_token = "R"\n'
+
+    def test_absent(self):
+        assert config.parse(MINIMAL).x is None
+
+    def test_defaults(self):
+        cfg = config.parse(MINIMAL + self.KEYS)
+        assert cfg.x is not None
+        assert (cfg.x.client_id, cfg.x.client_secret) == ("CID", "CS")
+        assert (cfg.x.access_token, cfg.x.refresh_token) == ("A", "R")
+        assert cfg.x.token_path == config.data_dir() / "x_token.json"
+        assert cfg.x.links is False and cfg.x.alt_text is True
+        assert cfg.x.timeout_s == 30.0 and cfg.x.only_tagged == frozenset()
+        assert cfg.x_post == cfg.post
+
+    def test_values(self):
+        cfg = config.parse(
+            MINIMAL
+            + '[post]\n[[post.rules]]\ntag = "#Heli"\ncategory = ["helicopter"]\n'
+            + self.KEYS
+            + 'links = true\nalt_text = false\ntimeout = "10 s"\nonly_tagged = ["#Heli"]\n'
+            + 'hashtags = ["#avgeek"]\ntoken_path = "~/x.json"\n'
+        )
+        assert (cfg.x.links, cfg.x.alt_text, cfg.x.timeout_s) == (True, False, 10.0)
+        assert cfg.x.token_path == Path("~/x.json").expanduser()
+        assert cfg.x.only_tagged == frozenset({"#Heli"})
+        assert cfg.x_post.hashtags == ("#avgeek",) and cfg.post.hashtags == ()
+
+    def test_missing_key_is_named(self):
+        with pytest.raises(config.ConfigError, match=r"\[x\] is missing client_id"):
+            config.parse(MINIMAL + self.KEYS.replace('client_id = "CID"\n', ""))
+        cfg = config.parse(MINIMAL + self.KEYS.replace('refresh_token = "R"\n', ""))
+        assert cfg.x.refresh_token == ""  # until x-login has run
+        cfg = config.parse(MINIMAL + self.KEYS.replace('client_secret = "CS"\n', ""))
+        assert cfg.x.client_secret == ""  # a public client has none
+
+    def test_only_tagged_must_name_a_rule_tag(self):
+        with pytest.raises(config.ConfigError, match=r"\[x\] only_tagged: #Nope is not the tag"):
+            config.parse(MINIMAL + self.KEYS + 'only_tagged = ["#Nope"]\n')
+
+
 class TestAccountOverrides:
     POST = (
         '[post]\ntemplate = "${flight} ${alt_ft}"\nhashtags = ["#ADSB"]\n'

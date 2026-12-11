@@ -361,6 +361,31 @@ class TestSocialSink:
         def post(self, post, images=()):
             self.posts.append((post, tuple(images)))
 
+    class X:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.posts = []
+
+        def post(self, post):
+            if self.fail:
+                raise RuntimeError("HTTP 402")
+            self.posts.append(post)
+
+    def test_x_posts_on_its_own_after_the_others(self, caplog):
+        bluesky, threads, x = self.Bluesky(fail=True), self.Threads(), self.X()
+        post = Post(make_sighting(), IMAGE)
+        with caplog.at_level(logging.WARNING):
+            main._social(bluesky, threads, x)(post)
+        assert x.posts == [post]
+        threads.post = lambda post, images=(): 1 / 0
+        x = self.X()
+        main._social(None, threads, x)(post)
+        assert x.posts == [post]
+        assert "Threads post failed" in caplog.text
+        x = self.X(fail=True)
+        main._social(None, None, x)(post)
+        assert "X post failed" in caplog.text
+
     def test_threads_gets_the_bluesky_images(self):
         bluesky, threads = self.Bluesky(), self.Threads()
         post = Post(make_sighting(), IMAGE)
@@ -450,9 +475,10 @@ class TestCli:
         with pytest.raises(SystemExit) as exc:
             main.main(["run", "--config", str(cfg)])
         assert exc.value.code == 2
-        assert "no [bluesky] or [threads] section" in capsys.readouterr().err
+        assert "no [bluesky], [threads] or [x] section" in capsys.readouterr().err
 
     THREADS = '[threads]\naccess_token = "TH"\n'
+    X = '[x]\nclient_id = "CID"\nclient_secret = "CS"\naccess_token = "A"\nrefresh_token = "R"\n'
 
     def test_live_run_fails_fast_on_a_bad_threads_token(self, tmp_path, capsys, monkeypatch):
         cfg = tmp_path / "c.toml"
@@ -471,6 +497,113 @@ class TestCli:
         err = capsys.readouterr().err
         assert "Threads login failed: HTTP 400: Invalid OAuth access token" in err
         assert "TH" not in err.replace("Threads", "")
+
+    def test_live_run_fails_fast_on_bad_x_keys(self, tmp_path, capsys, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + self.X)
+
+        def refuse(self):
+            from abovetustin.post.x import XError
+
+            raise XError("HTTP 401: Unauthorized", 401)
+
+        monkeypatch.setattr(main.XPoster, "login", refuse)
+        with pytest.raises(SystemExit) as exc:
+            main.main(["run", "--config", str(cfg)])
+        assert exc.value.code == 2
+        err = capsys.readouterr().err
+        assert "X login failed: HTTP 401: Unauthorized" in err
+        assert "CS" not in err and '"R"' not in err
+
+    def test_x_login_in_two_runs(self, tmp_path, capsys, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(
+            self.MINIMAL
+            + f'[x]\nclient_id = "CID"\nclient_secret = "CS"\ntoken_path = "{tmp_path}/t.json"\n'
+        )
+        import sys
+
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+        assert main.main(["x-login", "--config", str(cfg)]) == 0
+        out = capsys.readouterr().out
+        url = next(line.strip() for line in out.splitlines() if line.strip().startswith("https://"))
+        from urllib.parse import parse_qs
+
+        query = {k: v[0] for k, v in parse_qs(url.split("?", 1)[1]).items()}
+        assert query["client_id"] == "CID" and "media" in query["scope"]
+        assert (tmp_path / "x_login.json").exists()
+
+        exchanged = []
+
+        def transport(method, url, headers, body, timeout_s):
+            exchanged.append(parse_qs(body.decode()))
+            return {
+                "access_token": "A1",
+                "refresh_token": "R1",
+                "expires_in": 7200,
+                "scope": "tweet.read",
+            }
+
+        monkeypatch.setattr(main.x_module, "_urllib_transport", transport)
+        landed = f"http://localhost:8765/callback?state={query['state']}&code=thecode"
+        assert main.main(["x-login", "--config", str(cfg), "--redirected", landed]) == 0
+        out, err = capsys.readouterr()
+        assert 'access_token = "A1"\nrefresh_token = "R1"' in out
+        assert exchanged[0]["code"] == ["thecode"]
+        assert "not granted: media offline.access tweet.write users.read" in err
+        assert not (tmp_path / "x_login.json").exists()
+
+        assert main.main(["x-login", "--config", str(cfg), "--redirected", landed]) == 2
+        assert "no login in progress" in capsys.readouterr().err
+
+        # --listen: the command catches the browser itself and finishes in one run.
+        seen = {}
+
+        def receive(redirect_uri, timeout_s=0):
+            seen["uri"] = redirect_uri
+            state = (tmp_path / "x_login.json").read_text()
+            import json
+
+            return f"{redirect_uri}?state={json.loads(state)['state']}&code=code2"
+
+        monkeypatch.setattr(main.x_module, "receive_redirect", receive)
+        assert main.main(["x-login", "--config", str(cfg), "--listen"]) == 0
+        out = capsys.readouterr().out
+        assert seen["uri"] == "http://localhost:8765/callback"
+        assert "Waiting at http://localhost:8765/callback" in out
+        assert 'access_token = "A1"' in out and exchanged[-1]["code"] == ["code2"]
+        assert not (tmp_path / "x_login.json").exists()
+
+    def test_x_without_tokens_is_told_to_log_in(self, tmp_path, capsys, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + '[x]\nclient_id = "CID"\nclient_secret = "CS"\n')
+        with pytest.raises(SystemExit) as exc:
+            main.main(["run", "--config", str(cfg)])
+        assert exc.value.code == 2
+        assert "run abovetustin x-login" in capsys.readouterr().err
+        snap = Snapshot(T0, 0, ())
+        monkeypatch.setattr(main.readsb, "fetch", lambda url, receiver, timeout_s: snap)
+        with caplog.at_level(logging.ERROR):
+            assert main.main(["check", "--config", str(cfg)]) == 1
+        assert "x: [x] has no access_token and refresh_token yet" in caplog.text
+
+    def test_check_reports_the_x_login(self, tmp_path, caplog, monkeypatch):
+        cfg = tmp_path / "c.toml"
+        cfg.write_text(self.MINIMAL + self.X)
+        snap = Snapshot(T0, 0, ())
+        monkeypatch.setattr(main.readsb, "fetch", lambda url, receiver, timeout_s: snap)
+        monkeypatch.setattr(main.XPoster, "login", lambda self: "above_example")
+        with caplog.at_level(logging.INFO):
+            assert main.main(["check", "--config", str(cfg)]) == 0
+        assert not any("bluesky" in r.getMessage() for r in caplog.records)
+
+        def refuse(self):
+            raise RuntimeError("HTTP 401: Unauthorized")
+
+        monkeypatch.setattr(main.XPoster, "login", refuse)
+        with caplog.at_level(logging.ERROR):
+            assert main.main(["check", "--config", str(cfg)]) == 1
+        assert "x: the tokens were not accepted: HTTP 401" in caplog.text
 
     def test_check_reports_the_threads_login(self, tmp_path, caplog, monkeypatch):
         cfg = tmp_path / "c.toml"
