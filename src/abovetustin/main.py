@@ -22,7 +22,7 @@ from abovetustin.post.images import ImageDirectory
 from abovetustin.post.jsonl import JsonlLog, read
 from abovetustin.post.links import tracking_links
 from abovetustin.post.seen import SeenCounter
-from abovetustin.post.template import compose, skipped_by
+from abovetustin.post.template import compose, skip_rules_need_route, skipped_by
 from abovetustin.post.text import summary
 from abovetustin.post.threads import ThreadsPoster
 from abovetustin.post.webhook import WebhookPoster, render_url
@@ -68,6 +68,7 @@ def poll_loop(
     *,
     enrich: Enrich | None = None,
     skip: Skip | None = None,
+    enrich_posted: Enrich | None = None,
     render: Render | None = None,
     photo: FindPhoto | None = None,
     record: Record | None = None,
@@ -80,7 +81,9 @@ def poll_loop(
     ``photo`` and hand the post to every sink, then to ``record`` with the
     manifest of what the sinks did with it. A sighting ``skip`` gives a reason
     for goes to the sinks unrendered and marked, so the log keeps it and the
-    posters leave it. Returns the number of sightings. A failing fetch is
+    posters leave it; one it lets through goes through ``enrich_posted`` as
+    well, the costly part of enrichment, before it is rendered. Returns the
+    number of sightings. A failing fetch is
     logged and skipped; a failing sink is logged and the others still run.
     ``when_idle`` runs on polls where nothing is being tracked, for
     housekeeping that would disturb a track.
@@ -113,6 +116,8 @@ def poll_loop(
                     log.info("sighting %s, not posted: matches %s", summary(sighting), reason)
                     post = Post(sighting, skipped_by=reason)
                 else:
+                    if enrich_posted is not None:
+                        sighting = enrich_posted(sighting)
                     log.info("sighting %s", summary(sighting))
                     post = Post(
                         sighting,
@@ -277,11 +282,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     def fetch() -> readsb.Snapshot:
         return readsb.fetch(cfg.source.url, cfg.receiver, cfg.source.timeout_s)
 
+    routes = _route_chain(cfg)
+    needs_route = skip_rules_need_route(cfg.post)
+    defer_paid = routes is not None and routes.paid_last and needs_route is None
+    if routes is not None and routes.paid_names:
+        if defer_paid:
+            log.info(
+                "%s asked only for sightings the skip rules let through",
+                ", ".join(routes.paid_names),
+            )
+        elif needs_route is not None:
+            log.info(
+                "%s asked for every sighting: skip rule %s needs the route",
+                ", ".join(routes.paid_names),
+                needs_route,
+            )
+        else:
+            log.info(
+                "%s asked for every sighting: a free source comes after it in [routes] order",
+                ", ".join(routes.paid_names),
+            )
     enrich = _enrich(
-        _route_chain(cfg),
+        routes,
         None if cfg.airlines is None else AirlineDirectory.load(cfg.airlines),
         seen,
+        paid=not defer_paid,
     )
+    enrich_posted = _enrich_paid(routes) if defer_paid else None
 
     def skip(sighting: Sighting) -> str | None:
         return skipped_by(sighting, cfg.post)
@@ -297,6 +324,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cfg.source.poll_interval_s,
                 enrich=enrich,
                 skip=skip,
+                enrich_posted=enrich_posted,
                 photo=find_photo,
                 record=record,
             )
@@ -309,6 +337,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cfg.source.poll_interval_s,
                     enrich=enrich,
                     skip=skip,
+                    enrich_posted=enrich_posted,
                     render=lambda s: _render_or_none(renderer, s, photos),
                     photo=find_photo,
                     record=record,
@@ -632,19 +661,35 @@ def _enrich(
     routes: RouteChain | None,
     airlines: AirlineDirectory | None,
     seen: SeenCounter | None = None,
+    *,
+    paid: bool = True,
 ) -> Enrich:
     """Attach what the callsign tells us: its route, from the first source in
     the chain with a believable answer, and the airline flying it; and what
-    the log tells us, how many times this aircraft has been posted."""
+    the log tells us, how many times this aircraft has been posted. With
+    ``paid=False`` the paid route sources are left for ``_enrich_paid``."""
 
     def enrich(sighting: Sighting) -> Sighting:
         closest = sighting.closest
         if closest.is_anonymous:
             return sighting
-        route = None if routes is None else routes.route_for(closest)
+        route = None if routes is None else routes.route_for(closest, paid=paid)
         operator = None if airlines is None else airlines.name(closest.flight)
         count = None if seen is None else seen.seen(closest.hex)
         return replace(sighting, route=route, operator=operator, seen=count)
+
+    return enrich
+
+
+def _enrich_paid(routes: RouteChain) -> Enrich:
+    """The second step of enrichment, for a sighting that is going to be
+    posted: ask the paid route sources, if the free ones found nothing."""
+
+    def enrich(sighting: Sighting) -> Sighting:
+        closest = sighting.closest
+        if sighting.route is not None or closest.is_anonymous:
+            return sighting
+        return replace(sighting, route=routes.paid_route_for(closest))
 
     return enrich
 

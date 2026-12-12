@@ -81,7 +81,8 @@ Each sighting is filled in from beyond the receiver:
 * **Route**, where the flight came from and where it is going, from a
   configurable chain of sources: [adsb.im's route API](https://adsb.im), the one
   tar1090 uses, [Virtual Radar Server's standing data](https://github.com/vradarserver/standing-data)
-  via adsb.lol, and FlightAware's AeroAPI for what they miss. See
+  via adsb.lol, and FlightAware's AeroAPI for what they miss, asked only for
+  sightings that will be posted when the skip rules do not need the route. See
   [Route data and its licences](#route-data-and-its-licences) for what each
   source allows.
 * **Aircraft type, operator, owner and year**, from readsb's aircraft database.

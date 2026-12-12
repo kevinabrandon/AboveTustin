@@ -62,8 +62,9 @@ def plane(
 class Source:
     """A route source scripted by callsign."""
 
-    def __init__(self, name, answers):
+    def __init__(self, name, answers, paid=False):
         self.name = name
+        self.paid = paid
         self.answers = dict(answers)
         self.asked = []
 
@@ -190,3 +191,34 @@ class TestRouteChain:
 
         RouteChain([Recorder()], Plausibility()).route_for(plane("N222RD", registration="N222RD"))
         assert seen == [("N222RD", "N222RD", T0)]
+
+
+class TestPaidSources:
+    def test_paid_sources_can_be_left_out_and_asked_on_their_own(self):
+        free = Source("adsb.im", {})
+        paid = Source("flightaware", {"SWA503": route("SWA503", AP_SFO, AP_LAX)}, paid=True)
+        chain = RouteChain([free, paid], Plausibility())
+        assert chain.paid_names == ("flightaware",)
+        assert chain.route_for(plane("SWA503"), paid=False) is None
+        assert free.asked == ["SWA503"] and paid.asked == []
+        found = chain.paid_route_for(plane("SWA503"))
+        assert found is not None and found.codes == "SFO-LAX"
+        assert free.asked == ["SWA503"] and paid.asked == ["SWA503"]
+
+    def test_paid_last_needs_a_paid_source_behind_every_free_one(self):
+        free, other = Source("adsb.im", {}), Source("standing-data", {})
+        paid = Source("flightaware", {}, paid=True)
+        assert RouteChain([free, other, paid], Plausibility()).paid_last
+        assert RouteChain([paid], Plausibility()).paid_last
+        assert not RouteChain([free, other], Plausibility()).paid_last
+        assert not RouteChain([paid, free], Plausibility()).paid_last
+        assert not RouteChain([free, paid, other], Plausibility()).paid_last
+
+    def test_a_source_without_the_flag_is_free(self):
+        class Bare:
+            name = "b"
+
+            def route_for(self, aircraft):
+                return None
+
+        assert RouteChain([Bare()], Plausibility()).paid_names == ()
