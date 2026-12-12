@@ -316,6 +316,21 @@ def ordinal(n: int) -> str:
     return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th') }"
 
 
+def skip_rules_need_route(config: PostConfig) -> str | None:
+    """The first skip rule that looks at the route (``post.rules[3]`` say),
+    or None when the skip decision can be made before the route is known."""
+    for index, rule in enumerate(config.rules):
+        if rule.skip and (
+            rule.route_known is not None
+            or rule.destination_known is not None
+            or rule.route_sources
+            or rule.origin
+            or rule.destination
+        ):
+            return f"post.rules[{index}]"
+    return None
+
+
 def skipped_by(sighting: Sighting, config: PostConfig) -> str | None:
     """Why the sighting should not be posted: the name of the first skip
     rule it matches, ``post.rules[3]`` say, or None to post it."""

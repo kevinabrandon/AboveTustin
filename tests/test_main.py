@@ -129,6 +129,65 @@ def test_skipped_sighting_is_not_rendered_but_reaches_the_sinks(caplog):
     assert "not posted: matches post.rules[1]" in caplog.text
 
 
+def test_paid_lookup_waits_for_the_skip_rules(caplog):
+    # A sighting the skip rules drop costs nothing: the free sources are asked
+    # for every sighting, the paid one only for a sighting that will post.
+    from abovetustin.route import Airport, Route
+    from abovetustin.source.route_chain import Plausibility, RouteChain
+
+    class Src:
+        def __init__(self, name, paid, answer=None):
+            self.name, self.paid, self.answer, self.asked = name, paid, answer, []
+
+        def route_for(self, aircraft):
+            self.asked.append(aircraft.flight)
+            return self.answer
+
+    from dataclasses import replace
+
+    sfo = Airport("KSFO", "SFO", "n", "c", None, None)
+    free = Src("adsb.im", False)
+    paid = Src("flightaware", True, Route("TEST001", (sfo, sfo), source="flightaware"))
+    chain = RouteChain([free, paid], Plausibility())
+    assert chain.paid_last and chain.paid_names == ("flightaware",)
+
+    # First poll: the aircraft is close (skipped), then far (posted).
+    seen = []
+    main.poll_loop(
+        FakeSource(snapshots(800.0, None, None)),
+        Tracker(CONFIG),
+        [seen.append],
+        interval_s=0,
+        enrich=main._enrich(chain, None, paid=False),
+        skip=lambda s: "post.rules[1]",
+        enrich_posted=main._enrich_paid(chain),
+        sleep=lambda _: None,
+        max_polls=3,
+    )
+    assert free.asked == ["TEST001"] and paid.asked == []
+    assert seen[0].skipped_by == "post.rules[1]" and seen[0].sighting.route is None
+
+    seen.clear()
+    main.poll_loop(
+        FakeSource(snapshots(800.0, None, None)),
+        Tracker(CONFIG),
+        [seen.append],
+        interval_s=0,
+        enrich=main._enrich(chain, None, paid=False),
+        skip=lambda s: None,
+        enrich_posted=main._enrich_paid(chain),
+        sleep=lambda _: None,
+        max_polls=3,
+    )
+    assert free.asked == ["TEST001", "TEST001"] and paid.asked == ["TEST001"]
+    assert seen[0].sighting.route is not None and seen[0].sighting.route.source == "flightaware"
+
+    # The second step leaves a sighting alone when the free sources already knew.
+    known = replace(seen[0].sighting, route=Route("TEST001", (sfo, sfo), source="adsb.im"))
+    assert main._enrich_paid(chain)(known) is known
+    assert paid.asked == ["TEST001"]
+
+
 def test_enrich_hook_looks_up_route_at_the_aircraft_position_and_the_airline():
     from dataclasses import replace
 
@@ -137,7 +196,7 @@ def test_enrich_hook_looks_up_route_at_the_aircraft_position_and_the_airline():
     class Chain:
         asked = []
 
-        def route_for(self, closest):
+        def route_for(self, closest, *, paid=True):
             self.asked.append(closest)
             return None
 

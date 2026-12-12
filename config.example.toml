@@ -111,7 +111,11 @@ image_dir = "~/.local/share/abovetustin/images"
 #                    the [aeroapi] section below.
 # Any of them, in any order, or none (order = []). Left out, every source that
 # is configured is asked, in the order above: the free ones first, the paid
-# one for what they missed.
+# one for what they missed. When the paid one comes last and no skip rule
+# looks at the route (route_known, destination_known, route_source, origin,
+# destination), it is asked only for sightings the skip rules let through, so
+# a sighting that is not posted costs nothing; the free sources are asked for
+# every sighting, so the log still has the route when they knew it.
 enabled = true
 # order = ["adsb.im", "standing-data", "flightaware"]
 routeset_url = "http://adsb.im/api/0/routeset"

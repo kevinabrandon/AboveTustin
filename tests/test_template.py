@@ -6,7 +6,7 @@ import pytest
 
 from abovetustin.aircraft import Aircraft
 from abovetustin.post import template
-from abovetustin.post.template import PostConfig, Rule
+from abovetustin.post.template import PostConfig, Rule, skip_rules_need_route
 from abovetustin.route import Airport, Route
 from abovetustin.tracker import Sighting
 
@@ -488,6 +488,23 @@ class TestCompose:
         )
         assert [r.tag for r in template.matched_rules(SIGHTING, cfg)] == ["#Low", None, None]
         assert template.matched_tags(SIGHTING, cfg) == ["#Low"]
+
+    def test_skip_rules_need_route_names_the_first_skip_rule_that_looks_at_it(self):
+        plain = Rule(skip=True, altitude_min_m=7620.0)
+        assert skip_rules_need_route(PostConfig("t", rules=(plain,))) is None
+        assert skip_rules_need_route(PostConfig("t", rules=())) is None
+        for field in (
+            {"route_known": False},
+            {"destination_known": True},
+            {"route_sources": ("flightaware",)},
+            {"origin": frozenset({"KSBP"})},
+            {"destination": frozenset({"KSBP"})},
+        ):
+            needs = Rule(skip=True, **field)
+            assert skip_rules_need_route(PostConfig("t", rules=(plain, needs))) == "post.rules[1]"
+        # A tag rule that looks at the route does not count: only skip rules decide early.
+        tag = Rule(tag="#Local", origin=frozenset({"KSBP"}))
+        assert skip_rules_need_route(PostConfig("t", rules=(tag, plain))) is None
 
     def test_skipped_by_names_the_first_matching_skip_rule(self):
         cfg = PostConfig(

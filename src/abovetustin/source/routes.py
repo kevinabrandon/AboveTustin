@@ -91,6 +91,7 @@ class RouteConfig:
 
 
 class _CachedSource:
+    paid = False
     """A source that looks airline callsigns up over HTTP and remembers the answers."""
 
     name = ""
