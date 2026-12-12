@@ -65,6 +65,8 @@ class AeroApiError(Exception):
 
 class AeroApi:
     name = SOURCE
+    #: Every lookup is billed, so the chain may leave it for sightings that will post.
+    paid = True
 
     def __init__(
         self,

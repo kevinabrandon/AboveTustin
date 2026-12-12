@@ -6,7 +6,10 @@ chain is an ordered list of source names in the config, any of them or
 none, so a paid source can sit behind the free ones and pay only for what
 they missed, or in front of them if its owner trusts it more. The source
 that answered travels with the route (``Route.source``), for the post to
-mention and the rules to match on.
+mention and the rules to match on. When the paid sources all sit behind the
+free ones, the chain can be asked in two steps: the free sources for every
+sighting, and the paid ones only for a sighting that is going to be posted,
+so a sighting the skip rules drop costs nothing.
 
 A route that places its airports is checked against where the aircraft
 actually was before it is believed, because callsigns get reused and the
@@ -50,6 +53,8 @@ class RouteSource(Protocol):
 
     #: Short, stable, and what ``Route.source`` carries: ``adsb.im``, ``flightaware``.
     name: str
+    #: Whether each call is billed; a paid source can be left for the sightings that will post.
+    paid: bool
 
     def route_for(self, aircraft: Aircraft) -> Route | None:
         """The route this aircraft is flying, or None if the source has none.
@@ -116,11 +121,33 @@ class RouteChain:
     def names(self) -> tuple[str, ...]:
         return tuple(source.name for source in self.sources)
 
-    def route_for(self, aircraft: Aircraft) -> Route | None:
+    @property
+    def paid_names(self) -> tuple[str, ...]:
+        return tuple(source.name for source in self.sources if _paid(source))
+
+    @property
+    def paid_last(self) -> bool:
+        """Whether there is a paid source and every paid source comes after
+        every free one, so the paid ones can be asked in a second step
+        without changing which answer wins."""
+        flags = [_paid(source) for source in self.sources]
+        return any(flags) and flags == sorted(flags)
+
+    def route_for(self, aircraft: Aircraft, *, paid: bool = True) -> Route | None:
+        """The first believable route from the sources in order; with
+        ``paid=False`` the paid sources are left out."""
+        return self._route_from([s for s in self.sources if paid or not _paid(s)], aircraft)
+
+    def paid_route_for(self, aircraft: Aircraft) -> Route | None:
+        """The second step: only the paid sources, for a sighting the free
+        ones could not place."""
+        return self._route_from([s for s in self.sources if _paid(s)], aircraft)
+
+    def _route_from(self, sources: Sequence[RouteSource], aircraft: Aircraft) -> Route | None:
         if aircraft.is_anonymous:
             return None
         position = (aircraft.lat_deg, aircraft.lon_deg)
-        for source in self.sources:
+        for source in sources:
             route = source.route_for(aircraft)
             if route is None:
                 continue
@@ -137,3 +164,7 @@ class RouteChain:
             log.info("route %s for %s from %s", route.codes, aircraft.ident, source.name)
             return route
         return None
+
+
+def _paid(source: RouteSource) -> bool:
+    return bool(getattr(source, "paid", False))
