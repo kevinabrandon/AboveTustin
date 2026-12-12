@@ -64,6 +64,13 @@ REFRESH_RETRY = timedelta(hours=12)
 BLOCKED_SUBCODE = 2207051
 #: After Threads blocks the topic tag, post without one for this long.
 TAG_RETRY = timedelta(hours=6)
+#: Meta subcodes seen on 2026-12-11 on requests that went through when sent
+#: again a moment later: "the requested resource does not exist" (4279009) when
+#: publishing a container Threads had just called finished, and "invalid
+#: parameter" (4279004) for a carousel whose items were all finished.
+TRANSIENT_SUBCODES = frozenset({4279004, 4279009})
+#: How long to wait before sending such a request once more.
+RETRY_WAIT_S = 5.0
 
 
 class ThreadsError(Exception):
@@ -239,7 +246,9 @@ class ThreadsPoster:
             images = ()
         container = self._container(text, images, tag)
         self._wait_ready(container)
-        published = self._post(f"{self.user_id}/threads_publish", creation_id=container)
+        published = self._post_again_if_flaky(
+            f"{self.user_id}/threads_publish", creation_id=container
+        )
         log.info("posted to Threads: %s", text.replace("\n", " / "))
         return str(published["id"])
 
@@ -262,7 +271,7 @@ class ThreadsPoster:
         blocked = self._retry_tag_after is not None and self._clock() < self._retry_tag_after
         if tag is not None and not blocked:
             try:
-                return self._post(path, topic_tag=tag, **params)
+                return self._post_again_if_flaky(path, topic_tag=tag, **params)
             except ThreadsError as exc:
                 if exc.subcode != BLOCKED_SUBCODE:
                     raise
@@ -273,7 +282,19 @@ class ThreadsPoster:
                     TAG_RETRY // timedelta(hours=1),
                     exc,
                 )
-        return self._post(path, **params)
+        return self._post_again_if_flaky(path, **params)
+
+    def _post_again_if_flaky(self, path: str, **params: str | None) -> dict:
+        """Send a request, and once more after a short wait when Meta answers
+        with one of the errors it has been seen to take back a moment later."""
+        try:
+            return self._post(path, **params)
+        except ThreadsError as exc:
+            if exc.subcode not in TRANSIENT_SUBCODES:
+                raise
+            log.warning("Threads hiccup, sending once more in %.0f s: %s", RETRY_WAIT_S, exc)
+            self._sleep(RETRY_WAIT_S)
+            return self._post(path, **params)
 
     def _container(self, text: str, images: Sequence[HostedImage], tag: str | None) -> str:
         """Create the media container for the post and return its id: text
