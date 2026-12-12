@@ -63,6 +63,7 @@ class FakeThreads:
         self.refreshes = 0
         self.fail_refresh = False
         self.block_tags = False
+        self.hiccups = 0  # how many more create or publish calls fail transiently
 
     def __call__(self, method, url, form, timeout_s):
         self.calls.append((method, url, dict(form)))
@@ -76,6 +77,15 @@ class FakeThreads:
             raise ThreadsError("HTTP 400: Invalid OAuth access token (code 190)")
         if url == f"{API}/me":
             return {"id": "17841400000", "username": "above.example"}
+        if url == f"{API}/17841400000/threads" and self.hiccups > 0:
+            self.hiccups -= 1
+            raise ThreadsError("HTTP 400: Invalid parameter (code 100, subcode 4279004)", 4279004)
+        if url == f"{API}/17841400000/threads_publish" and self.hiccups > 0:
+            self.hiccups -= 1
+            raise ThreadsError(
+                "HTTP 400: The requested resource does not exist (code 24, subcode 4279009)",
+                4279009,
+            )
         if url == f"{API}/17841400000/threads":
             if self.block_tags and "topic_tag" in form:
                 raise ThreadsError(
@@ -245,6 +255,57 @@ def test_only_tagged_leaves_out_posts_without_the_tag(tmp_path):
     assert fake.calls == []
     poster, fake, _, _ = make_poster(tmp_path, only_tagged=frozenset({"#ProbablyLanding"}))
     assert poster.post(Post(SIGHTING), [MAP]) == "post-c1"
+
+
+def test_a_publish_hiccup_is_sent_once_more(tmp_path, caplog):
+    # Twice on 2026-12-11 Threads said a container it had just called finished
+    # did not exist; the same publish a moment later goes through.
+    fake = FakeThreads()
+    poster, fake, _, slept = make_poster(tmp_path, fake=fake)
+    poster.login()
+    poster._container = lambda text, images, tag: "c1"  # noqa: SLF001 - skip straight to publishing
+    fake.hiccups = 1
+    with caplog.at_level(logging.WARNING, logger="abovetustin.post.threads"):
+        assert poster.post(Post(SIGHTING), []) == "post-c1"
+    publishes = [c for c in fake.calls if c[1].endswith("threads_publish")]
+    assert len(publishes) == 2
+    assert slept == [threads.RETRY_WAIT_S]
+    assert [r.getMessage() for r in caplog.records] == [
+        "Threads hiccup, sending once more in 5 s: HTTP 400: The requested resource does not "
+        "exist (code 24, subcode 4279009)"
+    ]
+
+
+def test_a_carousel_hiccup_is_sent_once_more_with_the_same_items(tmp_path):
+    # The 21:59 failure on 2026-12-11: a carousel refused although its items
+    # were finished, and accepted when built again from the same items.
+    fake = FakeThreads()
+    poster, fake, _, slept = make_poster(tmp_path, fake=fake)
+    poster.login()
+    fake.calls.clear()
+    # Items are created first; the hiccup must land on the carousel itself.
+    real = fake.__call__
+
+    def flaky(method, url, form, timeout_s):
+        if form.get("media_type") == "CAROUSEL" and not getattr(flaky, "done", False):
+            flaky.done = True
+            raise ThreadsError("HTTP 400: Invalid parameter (code 100, subcode 4279004)", 4279004)
+        return real(method, url, form, timeout_s)
+
+    poster._transport = flaky  # noqa: SLF001
+    assert poster.post(Post(SIGHTING), [MAP, PICTURE]) == "post-c3"
+    carousels = [f for m, u, f in fake.calls if f.get("media_type") == "CAROUSEL"]
+    assert len(carousels) == 1  # the refused attempt never reached the fake's record
+    assert carousels[0]["children"] == "c1,c2"
+    assert slept == [threads.RETRY_WAIT_S]
+
+
+def test_a_second_hiccup_fails_the_post(tmp_path):
+    fake = FakeThreads()
+    poster, fake, _, _ = make_poster(tmp_path, fake=fake)
+    fake.hiccups = 2
+    with pytest.raises(ThreadsError, match="subcode 4279004"):
+        poster.post(Post(SIGHTING), [])
 
 
 def test_a_blocked_topic_tag_is_dropped_and_left_off_for_a_while(tmp_path, caplog):
