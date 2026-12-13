@@ -326,10 +326,7 @@ class Tar1090Renderer:
         self.close()
 
     def close(self) -> None:
-        if self._browser is not None:
-            self._browser.close()
-            self._browser = None
-            self._page = None
+        self._close_browser()
         if self._playwright is not None:
             self._playwright.stop()
             self._playwright = None
@@ -357,12 +354,28 @@ class Tar1090Renderer:
 
     def reload_if_stale(self) -> None:
         """Reopen the page if it has been up longer than ``reload_after_s``.
-        Call only when nothing is being tracked: the trails are lost."""
+        Call only when nothing is being tracked: the trails are lost. If the
+        page will not open (a timeout, once, on 2026-12-12), the renderer is
+        left closed, so ``render`` says so until the next call here tries
+        again; the failure is raised for the caller to log."""
         if time.monotonic() - self._opened_at >= self.config.reload_after_s:
             log.info("reloading the tar1090 page")
-            if self._browser is not None:
-                self._browser.close()
-            self._open()
+            self._close_browser()
+            try:
+                self._open()
+            except Exception:
+                self._close_browser()
+                raise
+
+    def _close_browser(self) -> None:
+        """Close the browser if there is one, swallowing a browser that is
+        already gone; the page goes with it."""
+        browser, self._browser, self._page = self._browser, None, None
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception as exc:
+                log.warning("closing the browser failed: %s", exc)
 
     def render(self, hex_code: str, position: LatLonDeg, photo: Photo | None = None) -> MapImage:
         """Image of the map with ``hex_code`` selected and its trail shown,

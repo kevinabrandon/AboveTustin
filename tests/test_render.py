@@ -278,6 +278,47 @@ class TestFraming:
             r.render("a1b2c3", self.POSITION)
 
 
+class TestReload:
+    POSITION = (33.76, -117.80)
+
+    def test_a_reload_that_fails_leaves_the_renderer_closed_until_the_next_try(self, caplog):
+        # 2026-12-12: the page reload timed out. The old browser is closed
+        # first (even if closing it fails too), the failure is raised for the
+        # loop to log, render says the renderer is not open, and the next idle
+        # poll tries again because the page is still stale.
+        r, _ = renderer_with_fake_page(reload_after_s=3600.0)
+        attempts = []
+
+        class DeadBrowser:
+            def close(self):
+                raise RuntimeError("already gone")
+
+        r._browser = DeadBrowser()
+        r._opened_at = -10_000.0
+
+        def failing_open():
+            attempts.append(1)
+            raise TimeoutError("Page.goto: Timeout 60000ms exceeded.")
+
+        r._open = failing_open
+        with caplog.at_level("WARNING"), pytest.raises(TimeoutError):
+            r.reload_if_stale()
+        assert r._browser is None and r._page is None
+        assert "closing the browser failed: already gone" in caplog.text
+        with pytest.raises(tar1090.RenderError, match="renderer is not open"):
+            r.render("a1b2c3", self.POSITION)
+        with pytest.raises(TimeoutError):
+            r.reload_if_stale()
+        assert attempts == [1, 1]
+
+    def test_a_fresh_page_is_not_reloaded(self):
+        r, page = renderer_with_fake_page(reload_after_s=3600.0)
+        r._open = lambda: (_ for _ in ()).throw(AssertionError("must not reopen"))
+        r._opened_at = tar1090.time.monotonic()
+        r.reload_if_stale()
+        assert r._page is page
+
+
 @pytest.mark.skipif(
     not os.environ.get("ABOVETUSTIN_TAR1090_URL"),
     reason="set ABOVETUSTIN_TAR1090_URL to a live tar1090 to run the browser test",

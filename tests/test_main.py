@@ -371,6 +371,34 @@ def test_when_idle_runs_only_with_nothing_tracked():
     assert idle_polls == [1, 5, 6]
 
 
+def test_idle_housekeeping_failure_is_logged_and_the_loop_goes_on(caplog):
+    # 2026-12-12: the tar1090 reload timed out in when_idle and took the
+    # process down with it; systemd restarted the bot a minute later.
+    source = FakeSource(snapshots(None, None, 800.0, None, None))
+    idle_calls = []
+
+    def flaky_idle():
+        idle_calls.append(source.calls)
+        if len(idle_calls) == 1:
+            raise TimeoutError("Page.goto: Timeout 60000ms exceeded.")
+
+    seen = []
+    with caplog.at_level(logging.ERROR, logger="abovetustin"):
+        count = main.poll_loop(
+            source,
+            Tracker(CONFIG),
+            [seen.append],
+            0,
+            when_idle=flaky_idle,
+            sleep=lambda s: None,
+            max_polls=5,
+        )
+    assert idle_calls == [1, 2, 5]  # the failure on poll 1 did not stop the loop
+    assert count == 1 and len(seen) == 1
+    assert "idle housekeeping failed; carrying on" in caplog.text
+    assert "Page.goto: Timeout" in caplog.text
+
+
 def test_repeated_snapshot_is_not_a_new_poll():
     same = snapshots(800.0)[0]
     # Same observed_at three times, then nothing: only one tracker update happens,
