@@ -86,7 +86,8 @@ def poll_loop(
     number of sightings. A failing fetch is
     logged and skipped; a failing sink is logged and the others still run.
     ``when_idle`` runs on polls where nothing is being tracked, for
-    housekeeping that would disturb a track.
+    housekeeping that would disturb a track; if it fails, the failure is
+    logged and the loop goes on.
     """
     sightings = 0
     polls = 0
@@ -139,7 +140,10 @@ def poll_loop(
                     except Exception:
                         log.exception("recording the sighting failed")
             if when_idle is not None and not tracker.in_progress():
-                when_idle()
+                try:
+                    when_idle()
+                except Exception:
+                    log.exception("idle housekeeping failed; carrying on")
         sleep(interval_s)
     return sightings
 
